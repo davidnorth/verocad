@@ -3,6 +3,7 @@ import type {
   ComponentKind,
   HoleRef,
   Orientation,
+  PinRef,
   VerocadDocument,
 } from '../model/types';
 import {
@@ -59,6 +60,13 @@ import {
   beginBreakPaint,
   extendBreakPaint,
 } from '../store/breakActions';
+import {
+  clickPinAction,
+  createNetAction,
+  deleteNetAction,
+  renameNetAction,
+  unassignPinAction,
+} from '../store/netActions';
 import { resolveShortcut } from '../store/shortcuts';
 import {
   renderBoardContent,
@@ -76,13 +84,6 @@ import {
   zoomViewportAt,
   type Size,
 } from '../render/viewport';
-
-const NETS_PLACEHOLDER = `
-  <section class="panel">
-    <h2 class="panel-title">Nets</h2>
-    <p class="panel-copy">The net list and click-to-assign pins arrive in Phase 6.</p>
-  </section>
-`;
 
 type CountTemplate = 'dip' | 'header-1x' | 'header-2x';
 
@@ -104,7 +105,7 @@ function shellMarkup(): string {
       </header>
       <div class="app-body">
         <aside class="sidebar" aria-label="Sidebar">
-          <section class="panel">
+          <section class="panel" id="board-panel">
             <h2 class="panel-title">Board</h2>
             <form class="board-size-form" id="board-size-form" novalidate>
               <label class="field">
@@ -197,6 +198,7 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   const svg = query<SVGSVGElement>(root, '#board-svg');
   const canvasArea = query<HTMLElement>(root, '#canvas-area');
   const modePanel = query<HTMLElement>(root, '#mode-panel');
+  const boardPanel = query<HTMLElement>(root, '#board-panel');
   const boardSummary = query<HTMLElement>(root, '#board-summary');
   const orientationButton = query<HTMLButtonElement>(root, '#orientation-toggle');
   const fitButton = query<HTMLButtonElement>(root, '#fit-button');
@@ -483,6 +485,106 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     );
   }
 
+  function netGuidanceMarkup(
+    doc: VerocadDocument,
+    activeNetId: string | null,
+  ): { html: string; hasActive: boolean } {
+    const activeNet = activeNetId
+      ? doc.nets.find((net) => net.id === activeNetId) ?? null
+      : null;
+    if (activeNet) {
+      return {
+        hasActive: true,
+        html: `Active net: <strong>${escapeHtml(activeNet.name)}</strong>. Click a pin on the board to add or remove it. Clicking a pin on another net asks before moving it.`,
+      };
+    }
+    if (doc.nets.length === 0) {
+      return {
+        hasActive: false,
+        html: 'Create a net to start assigning pins.',
+      };
+    }
+    return {
+      hasActive: false,
+      html: 'Select a net above, then click pins on the board to assign them.',
+    };
+  }
+
+  function netsPanelMarkup(state: AppState): string {
+    const { doc, ui } = state;
+    const guidance = netGuidanceMarkup(doc, ui.activeNetId);
+    const items = doc.nets
+      .map((net) => {
+        const active = net.id === ui.activeNetId;
+        const pinList =
+          net.pins.length === 0
+            ? `<p class="net-empty">No pins assigned yet.</p>`
+            : `<ul class="net-pin-list">${net.pins
+                .map(
+                  (pinRef) => `
+                    <li class="net-pin-row" data-net-pin="${escapeHtml(pinRef)}" data-net-id="${escapeHtml(net.id)}">
+                      <span class="net-pin-ref">${escapeHtml(pinRef)}</span>
+                      <button type="button" class="net-pin-remove" data-action="remove-pin" title="Remove ${escapeHtml(pinRef)} from ${escapeHtml(net.name)}" aria-label="Remove ${escapeHtml(pinRef)} from net ${escapeHtml(net.name)}">Remove</button>
+                    </li>`,
+                )
+                .join('')}</ul>`;
+        return `
+          <li class="net-item${active ? ' is-active' : ''}" data-net-item="${escapeHtml(net.id)}">
+            <div class="net-header">
+              <button type="button" class="net-select" data-action="select-net" aria-pressed="${active ? 'true' : 'false'}" title="Select ${escapeHtml(net.name)} for pin assignment" aria-label="Select net ${escapeHtml(net.name)}"><span class="net-dot" aria-hidden="true"></span></button>
+              <input class="input net-name-input" data-field="net-name" value="${escapeHtml(net.name)}" autocomplete="off" spellcheck="false" aria-label="Net name for ${escapeHtml(net.name)}">
+              <button type="button" class="btn btn-small btn-danger net-delete" data-action="delete-net" title="Delete net ${escapeHtml(net.name)}" aria-label="Delete net ${escapeHtml(net.name)}">Delete</button>
+            </div>
+            ${pinList}
+          </li>
+        `;
+      })
+      .join('');
+    const listMarkup =
+      doc.nets.length === 0
+        ? `<p class="panel-copy">No nets yet. Click <strong>New net</strong> to define your first expected connection, then click pins on the board to assign them.</p>`
+        : `<ul class="net-list">${items}</ul>`;
+    return `
+      <section class="panel">
+        <div class="panel-heading-row">
+          <h2 class="panel-title">Nets <span class="panel-count">${doc.nets.length}</span></h2>
+          <button type="button" class="btn btn-small btn-primary" data-action="new-net" title="Create a new net and make it active">New net</button>
+        </div>
+        <p class="net-guidance${guidance.hasActive ? ' is-active-net' : ''}" data-net-guidance="true">${guidance.html}</p>
+        ${listMarkup}
+        <p class="panel-hint">Nets mode only edits net membership; switch back to Layout to move components, wires or breaks. Hover a pin in this list or on the board to cross-highlight it.</p>
+      </section>
+    `;
+  }
+
+  /** Update active-net, guidance and hover classes without rebuilding the net list. */
+  function syncNetSidebar(state: AppState): void {
+    const { doc, ui } = state;
+    if (ui.mode !== 'nets') return;
+    const activeId =
+      ui.activeNetId && doc.nets.some((net) => net.id === ui.activeNetId)
+        ? ui.activeNetId
+        : null;
+    for (const item of modePanel.querySelectorAll<HTMLElement>('[data-net-item]')) {
+      const active = item.dataset.netItem === activeId;
+      item.classList.toggle('is-active', active);
+      const select = item.querySelector<HTMLButtonElement>('[data-action="select-net"]');
+      if (select) select.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    for (const row of modePanel.querySelectorAll<HTMLElement>('[data-net-pin]')) {
+      row.classList.toggle(
+        'is-pin-hover',
+        ui.hoverPinRef !== null && row.dataset.netPin === ui.hoverPinRef,
+      );
+    }
+    const guidance = modePanel.querySelector<HTMLElement>('[data-net-guidance]');
+    if (guidance) {
+      const content = netGuidanceMarkup(doc, activeId);
+      guidance.innerHTML = content.html;
+      guidance.classList.toggle('is-active-net', content.hasActive);
+    }
+  }
+
   function computeGhost(state: AppState): GhostPreview | null {
     const { doc, ui } = state;
     if (ui.mode !== 'layout') return null;
@@ -540,18 +642,23 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   }
 
   function buildOverlays(state: AppState): OverlayState | undefined {
+    const { ui } = state;
     const ghost = computeGhost(state);
     const wirePreview = computeWirePreview(state);
     const breakPreview = computeBreakPreview(state);
+    const selected = ui.mode === 'layout' ? ui.selection : null;
+    const highlightPins =
+      ui.mode === 'nets' && ui.hoverPinRef ? new Set<PinRef>([ui.hoverPinRef]) : undefined;
     if (
-      !state.ui.selection &&
+      !selected &&
       !ghost &&
       !wirePreview &&
-      !(breakPreview && breakPreview.length > 0)
+      !(breakPreview && breakPreview.length > 0) &&
+      !highlightPins
     ) {
       return undefined;
     }
-    return { selected: state.ui.selection, ghost, wirePreview, breakPreview };
+    return { selected, ghost, wirePreview, breakPreview, highlightPins };
   }
 
   function overlaySignature(ui: UIState): string {
@@ -566,6 +673,7 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       adhocDraft: ui.adhocDraft,
       wireStart: ui.wireStart,
       breakDrag: ui.breakDrag,
+      hoverPinRef: ui.hoverPinRef,
     });
   }
 
@@ -617,6 +725,7 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
     undoButton.disabled = history.past.length === 0;
     redoButton.disabled = history.future.length === 0;
+    boardPanel.hidden = ui.mode !== 'layout';
 
     const sidebarKey = [
       ui.mode,
@@ -635,8 +744,9 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         button.classList.toggle('is-active', active);
       }
       modePanel.innerHTML =
-        ui.mode === 'layout' ? layoutPanelMarkup(state) : NETS_PLACEHOLDER;
+        ui.mode === 'layout' ? layoutPanelMarkup(state) : netsPanelMarkup(state);
     }
+    syncNetSidebar(state);
 
     const toolClass =
       ui.mode === 'layout' ? (ui.tool === 'select' ? 'tool-select' : 'tool-place') : 'tool-nets';
@@ -766,6 +876,17 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     store.updateUI({ selection: null, drag: null, hover: null, message: null });
   }
 
+  function applyRenameNet(netId: string, input: HTMLInputElement): void {
+    const outcome = renameNetAction(store, netId, input.value);
+    if (!outcome.ok) {
+      const net = store.getState().doc.nets.find((item) => item.id === netId);
+      if (net) input.value = net.name;
+      return;
+    }
+    const net = store.getState().doc.nets.find((item) => item.id === netId);
+    if (net) input.value = net.name;
+  }
+
   function applyRenameRef(componentId: string, input: HTMLInputElement): void {
     const { doc } = store.getState();
     const result = renameComponentRef(doc, componentId, input.value);
@@ -877,6 +998,10 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     const changed = kind === 'undo' ? store.undo() : store.redo();
     if (!changed) return;
     const { doc, ui } = store.getState();
+    const activeNetId =
+      ui.activeNetId !== null && doc.nets.some((net) => net.id === ui.activeNetId)
+        ? ui.activeNetId
+        : doc.nets[0]?.id ?? null;
     store.updateUI({
       drag: null,
       breakDrag: null,
@@ -884,6 +1009,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       pointer: null,
       adhocDraft: [],
       wireStart: null,
+      hoverPinRef: null,
+      activeNetId,
       selection: selectionExists(doc, ui.selection),
       message: null,
     });
@@ -894,6 +1021,48 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   modePanel.addEventListener('click', (event) => {
     const target = event.target as Element | null;
     if (!target) return;
+
+    if (store.getState().ui.mode === 'nets') {
+      const actionButton = target.closest<HTMLButtonElement>('[data-action]');
+      if (!actionButton) {
+        if (!target.closest('input')) {
+          const item = target.closest<HTMLElement>('[data-net-item]');
+          const netId = item?.dataset.netItem;
+          if (netId) store.updateUI({ activeNetId: netId, message: null });
+        }
+        return;
+      }
+      const action = actionButton.dataset.action;
+      if (action === 'new-net') {
+        createNetAction(store);
+        return;
+      }
+      if (action === 'select-net') {
+        const item = actionButton.closest<HTMLElement>('[data-net-item]');
+        const netId = item?.dataset.netItem;
+        if (netId) store.updateUI({ activeNetId: netId, message: null });
+        return;
+      }
+      if (action === 'delete-net') {
+        const item = actionButton.closest<HTMLElement>('[data-net-item]');
+        const netId = item?.dataset.netItem;
+        if (netId) deleteNetAction(store, netId);
+        return;
+      }
+      if (action === 'remove-pin') {
+        const row = actionButton.closest<HTMLElement>('[data-net-pin]');
+        const netId = row?.dataset.netId;
+        const pinRef = row?.dataset.netPin;
+        if (netId && pinRef) {
+          unassignPinAction(store, netId, pinRef);
+          if (store.getState().ui.hoverPinRef === pinRef) {
+            store.updateUI({ hoverPinRef: null });
+          }
+        }
+        return;
+      }
+      return;
+    }
 
     const toolButtonEl = target.closest<HTMLButtonElement>('[data-tool]');
     if (toolButtonEl) {
@@ -970,6 +1139,11 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     }
 
     const field = target.dataset.field;
+    if (field === 'net-name') {
+      const item = target.closest<HTMLElement>('[data-net-item]');
+      if (item?.dataset.netItem) applyRenameNet(item.dataset.netItem, target);
+      return;
+    }
     if (field === 'ref') {
       const item = target.closest<HTMLElement>('[data-component-item]');
       if (item?.dataset.componentItem) applyRenameRef(item.dataset.componentItem, target);
@@ -999,6 +1173,46 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     }
   });
 
+  // Focusing a net name input makes that net active without rebuilding the list,
+  // so rename typing is never interrupted.
+  modePanel.addEventListener('focusin', (event) => {
+    const { ui } = store.getState();
+    if (ui.mode !== 'nets') return;
+    const target = event.target as HTMLElement | null;
+    if (!target || target.dataset.field !== 'net-name') return;
+    const item = target.closest<HTMLElement>('[data-net-item]');
+    const netId = item?.dataset.netItem ?? null;
+    if (netId && ui.activeNetId !== netId) {
+      store.updateUI({ activeNetId: netId, message: null });
+    }
+  });
+
+  // Hover cross-highlight: net list pin row → board pin.
+  modePanel.addEventListener('mouseover', (event) => {
+    const { ui } = store.getState();
+    if (ui.mode !== 'nets') return;
+    const target = event.target as Element | null;
+    const row = target?.closest<HTMLElement>('[data-net-pin]') ?? null;
+    if (!row || !modePanel.contains(row)) return;
+    const related = event.relatedTarget as Node | null;
+    if (related && row.contains(related)) return;
+    const pinRef = row.dataset.netPin ?? null;
+    if (pinRef && ui.hoverPinRef !== pinRef) {
+      store.updateUI({ hoverPinRef: pinRef });
+    }
+  });
+
+  modePanel.addEventListener('mouseout', (event) => {
+    const { ui } = store.getState();
+    if (ui.mode !== 'nets') return;
+    const target = event.target as Element | null;
+    const row = target?.closest<HTMLElement>('[data-net-pin]') ?? null;
+    if (!row || !modePanel.contains(row)) return;
+    const related = event.relatedTarget as Node | null;
+    if (related && row.contains(related)) return;
+    if (ui.hoverPinRef !== null) store.updateUI({ hoverPinRef: null });
+  });
+
   modePanel.addEventListener('submit', (event) => {
     event.preventDefault();
   });
@@ -1019,6 +1233,7 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         breakDrag: null,
         adhocDraft: [],
         wireStart: null,
+        hoverPinRef: null,
       });
     });
   }
@@ -1190,6 +1405,14 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       const { ui } = store.getState();
       if (ui.selection !== null) store.updateUI({ selection: null });
     }
+  }
+
+  /** The pin ref under a pointer event target, when it is a board pin. */
+  function pinRefFromTarget(target: EventTarget | null): PinRef | null {
+    if (!(target instanceof Element)) return null;
+    const pinEl = target.closest('[data-pin-ref]');
+    if (!pinEl || !svg.contains(pinEl)) return null;
+    return pinEl.getAttribute('data-pin-ref');
   }
 
   function updateHoverFromEvent(event: PointerEvent): void {
@@ -1380,7 +1603,14 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       return;
     }
 
-    // Nets mode board is read-only in this phase: pan only.
+    // Nets mode: clicking a pin assigns/unassigns it for the active net;
+    // nothing on the board can be moved or deleted here. Background pans.
+    const pinRef = pinRefFromTarget(event.target);
+    if (pinRef) {
+      event.preventDefault();
+      clickPinAction(store, pinRef, (prompt) => window.confirm(prompt));
+      return;
+    }
     beginPan(event, false);
     event.preventDefault();
   });
@@ -1459,6 +1689,12 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     }
 
     if (event.buttons !== 0) return;
+    const { ui } = store.getState();
+    if (ui.mode === 'nets') {
+      const pinRef = pinRefFromTarget(event.target);
+      if (ui.hoverPinRef !== pinRef) store.updateUI({ hoverPinRef: pinRef });
+      return;
+    }
     updateHoverFromEvent(event);
   });
 
@@ -1493,9 +1729,11 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   svg.addEventListener('pointerleave', () => {
     if (drag || breakGesture || pan) return;
     const { ui } = store.getState();
-    if (ui.hover !== null || ui.pointer !== null) {
-      store.updateUI({ hover: null, pointer: null });
-    }
+    const patch: Partial<UIState> = {};
+    if (ui.hover !== null) patch.hover = null;
+    if (ui.pointer !== null) patch.pointer = null;
+    if (ui.hoverPinRef !== null) patch.hoverPinRef = null;
+    if (Object.keys(patch).length > 0) store.updateUI(patch);
   });
 
   // ----- Keyboard shortcuts -------------------------------------------------
@@ -1517,6 +1755,10 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         drag: null,
         message: null,
       });
+      return;
+    }
+    if (ui.hoverPinRef !== null || ui.message !== null) {
+      store.updateUI({ hoverPinRef: null, message: null });
     }
   }
 
