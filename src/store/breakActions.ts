@@ -1,7 +1,6 @@
 import type { HoleRef, VerocadDocument } from '../model/types';
 import type { BoardLike, Point } from '../model/geometry';
 import { holeAtPoint, holeKey } from '../model/geometry';
-import { isHoleCut } from '../model/cuts';
 
 /**
  * Pure break-gesture painting actions.
@@ -9,8 +8,9 @@ import { isHoleCut } from '../model/cuts';
  * The break tool snaps pointer positions to holes through the inverse geometry
  * mapping (`holeAtPoint`), so the same path-painting logic works in both
  * orientations. A drag gesture collects the holes it passes over without
- * touching the document; the UI commits them as one history entry on release
- * and discards them on Esc. Holes already cut are skipped.
+ * touching the document; the UI toggles them as one history entry on release
+ * and discards them on Esc. Every visited hole is toggled once: uncut holes
+ * gain a break and holes already cut have their break removed.
  */
 
 /** Sample step along a drag segment, in hole units (well under one hole). */
@@ -49,35 +49,25 @@ export function holesAlongBreakPath(
   return holes;
 }
 
-function uncutHoles(
-  cuts: VerocadDocument['cuts'],
-  candidates: readonly HoleRef[],
-): HoleRef[] {
-  return candidates.filter((hole) => !isHoleCut(cuts, hole));
-}
-
 /**
- * Holes to paint when a break gesture starts at `point`: the snapped hole
- * under the pointer unless it is already cut (or the point is off board).
+ * Holes to toggle when a break gesture starts at `point`: the snapped hole
+ * under the pointer, whether or not it is already cut (or nothing off board).
  */
 export function beginBreakPaint(
-  doc: Pick<VerocadDocument, 'board' | 'cuts'>,
+  doc: Pick<VerocadDocument, 'board'>,
   point: Point,
 ): HoleRef[] {
-  return uncutHoles(
-    doc.cuts,
-    holesAlongBreakPath(doc.board, point, point),
-  );
+  return holesAlongBreakPath(doc.board, point, point);
 }
 
 /**
  * Extend an in-progress break gesture with the path from `from` to `to`.
- * Returns a new list containing the previously painted holes plus any new
- * uncut holes entered along the segment; already-cut and already-painted holes
- * are skipped. The input list is never mutated.
+ * Returns a new list containing the previously toggled holes plus any new
+ * holes entered along the segment; duplicates and already-toggled holes are
+ * skipped. The input list is never mutated.
  */
 export function extendBreakPaint(
-  doc: Pick<VerocadDocument, 'board' | 'cuts'>,
+  doc: Pick<VerocadDocument, 'board'>,
   painted: readonly HoleRef[],
   from: Point,
   to: Point,
@@ -88,7 +78,6 @@ export function extendBreakPaint(
   }));
   const seen = new Set(result.map(holeKey));
   for (const hole of holesAlongBreakPath(doc.board, from, to)) {
-    if (isHoleCut(doc.cuts, hole)) continue;
     const key = holeKey(hole);
     if (seen.has(key)) continue;
     seen.add(key);

@@ -322,6 +322,19 @@ describe('SVG board renderer', () => {
     expect(overlays).not.toContain('data-cut-hit=');
   });
 
+  it('renders a distinct removal preview for breaks that the Break tool will remove', () => {
+    const doc = makeDoc();
+    const content = renderBoardContent(doc, {
+      breakRemovePreview: [{ strip: 0, position: 1 }],
+    });
+    const overlays = content.slice(content.indexOf('data-layer="overlays"'));
+    expect(overlays).toContain('data-break-remove-preview-layer="true"');
+    expect(overlays).toContain('data-break-remove-preview="0,1"');
+    expect(overlays).toContain('stroke-dasharray="0.14 0.12"');
+    expect(overlays).toContain(`stroke="${PALETTE.break}"`);
+    expect(overlays).not.toContain('data-break-preview-layer="true"');
+  });
+
   it('renders a live wire preview in the wire colour when valid and short colour when invalid', () => {
     const doc = makeDoc();
 

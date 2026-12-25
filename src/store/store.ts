@@ -59,8 +59,9 @@ export interface UIState {
   /** Active component drag preview, once the pointer passes the drag threshold. */
   drag: DragUiState | null;
   /**
-   * New holes painted by an in-progress Break press-drag gesture, or null
-   * when no break gesture is in progress. Committed as one edit on release.
+   * Holes visited by an in-progress Break press-drag gesture, or null when no
+   * break gesture is in progress. Each is toggled once and committed as one
+   * edit on release.
    */
   breakDrag: HoleRef[] | null;
   /** Board viewport (pixels per hole, translation in CSS pixels). */

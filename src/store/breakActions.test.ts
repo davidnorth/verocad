@@ -94,7 +94,7 @@ describe('drag-path hole painting', () => {
 });
 
 describe('break gesture paint actions', () => {
-  it('starts with the clicked hole, or nothing when it is already cut', () => {
+  it('starts with the clicked hole, whether uncut or already cut', () => {
     const base = doc();
     expect(beginBreakPaint(base, { x: 4, y: 2 })).toEqual([
       { strip: 2, position: 4 },
@@ -102,11 +102,13 @@ describe('break gesture paint actions', () => {
 
     const cut = addCut(base, { strip: 2, position: 4 });
     if (!cut.ok) throw new Error('expected cut');
-    expect(beginBreakPaint(cut.doc, { x: 4, y: 2 })).toEqual([]);
+    expect(beginBreakPaint(cut.doc, { x: 4, y: 2 })).toEqual([
+      { strip: 2, position: 4 },
+    ]);
     expect(beginBreakPaint(base, { x: -10, y: -10 })).toEqual([]);
   });
 
-  it('extends painted holes along the path, skipping duplicates and existing cuts', () => {
+  it('extends painted holes along the path, skipping duplicates but including existing cuts', () => {
     const base = doc();
     const cut = addCut(base, { strip: 2, position: 3 });
     if (!cut.ok) throw new Error('expected cut');
@@ -121,13 +123,15 @@ describe('break gesture paint actions', () => {
     );
     expect(next).toEqual([
       { strip: 1, position: 3 },
+      { strip: 2, position: 3 },
       { strip: 3, position: 3 },
       { strip: 4, position: 3 },
     ]);
     // Input list is untouched.
     expect(start).toEqual([{ strip: 1, position: 3 }]);
 
-    // Extending within an already-painted area adds nothing.
+    // Extending within an already-painted area adds nothing, so a gesture
+    // never toggles the same hole twice.
     const again = extendBreakPaint(
       cut.doc,
       next,

@@ -139,6 +139,70 @@ export function addCuts(
   };
 }
 
+export type ToggleCutsResult =
+  | { ok: true; doc: VerocadDocument; added: Cut[]; removed: Cut[] }
+  | { ok: false; error: string };
+
+/**
+ * Toggle at-hole breaks for a batch of holes as a single document edit.
+ * Each unique hole is toggled once against the input document: holes that are
+ * already cut have the cut covering them removed, and uncut holes get a new
+ * at-hole cut. Duplicate holes in the batch are ignored. Returns the cuts that
+ * were added and removed; the input document is untouched. If any hole is
+ * outside the board the whole batch is rejected.
+ */
+export function toggleCuts(
+  doc: VerocadDocument,
+  holes: readonly HoleRef[],
+): ToggleCutsResult {
+  for (const hole of holes) {
+    if (!isHoleInBounds(doc.board, hole)) {
+      return {
+        ok: false,
+        error: `Cannot cut strip ${hole.strip}, position ${hole.position}: the hole is outside the board.`,
+      };
+    }
+  }
+
+  const usedIds = new Set(doc.cuts.map((cut) => cut.id));
+  const seenHoles = new Set<string>();
+  const removedById = new Map<string, Cut>();
+  const added: Cut[] = [];
+
+  for (const hole of holes) {
+    const key = holeKey(hole);
+    if (seenHoles.has(key)) continue;
+    seenHoles.add(key);
+
+    const existing = cutCoveringHole(doc.cuts, hole);
+    if (existing) {
+      removedById.set(existing.id, existing);
+      continue;
+    }
+    if (cutCoveringHole(added, hole)) continue;
+    const cut: Cut = {
+      id: createUniqueId('k', usedIds),
+      strip: hole.strip,
+      centre: hole.position,
+      extent: AT_HOLE_CUT_EXTENT,
+    };
+    usedIds.add(cut.id);
+    added.push(cut);
+  }
+
+  const removed = [...removedById.values()];
+  if (added.length === 0 && removed.length === 0) {
+    return { ok: true, doc, added: [], removed: [] };
+  }
+  const remaining = doc.cuts.filter((cut) => !removedById.has(cut.id));
+  return {
+    ok: true,
+    doc: { ...doc, cuts: [...remaining, ...added] },
+    added,
+    removed,
+  };
+}
+
 /** Delete a break by id. */
 export function deleteCut(doc: VerocadDocument, cutId: string): EditResult {
   if (!doc.cuts.some((cut) => cut.id === cutId)) {

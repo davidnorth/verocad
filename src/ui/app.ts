@@ -58,7 +58,7 @@ import {
   type EditResult,
 } from '../model/components';
 import { deleteWire, validateWireEndpoints } from '../model/wires';
-import { addCuts, deleteCut, isHoleCut } from '../model/cuts';
+import { deleteCut, isHoleCut, toggleCuts } from '../model/cuts';
 import {
   createStore,
   type AppState,
@@ -286,7 +286,7 @@ interface BreakGesture {
   pointerId: number;
   /** Last pointer position in drawing coordinates, for path interpolation. */
   lastLogical: Point;
-  /** Uncut holes painted by this gesture so far, in paint order. */
+  /** Holes visited by this gesture so far, toggled once each on commit. */
   painted: HoleRef[];
 }
 
@@ -449,7 +449,7 @@ export function createApp(
           ${toolButton(ui, 'wire', 'Wire (W)', 'Click a start hole then an end hole in the same position to draw a jumper wire; Esc cancels (W)', 'w')}
         </div>
         <div class="tool-grid">
-          ${toolButton(ui, 'break', 'Break (B)', 'Click a hole to cut its strip, or press and drag down a column to cut every hole entered; Esc cancels (B)', 'b')}
+          ${toolButton(ui, 'break', 'Break (B)', 'Click a hole to toggle its break, or press and drag across holes to toggle every hole entered; Esc cancels (B)', 'b')}
         </div>
         ${toolDraftMarkup(ui)}
         <p class="panel-hint">Pick a tool, then click holes on the board. The tool stays active until Esc or Select.</p>
@@ -487,11 +487,11 @@ export function createApp(
       const painted = ui.breakDrag ? ui.breakDrag.length : null;
       const status =
         painted === null
-          ? 'Click a hole to cut its strip, or press and drag down a column to cut every hole you pass.'
-          : `${painted} hole${painted === 1 ? '' : 's'} painted — release to commit the breaks as one edit.`;
+          ? 'Click a hole to toggle its break (cut an uncut hole or remove an existing break), or press and drag across holes to toggle every hole you pass.'
+          : `${painted} hole${painted === 1 ? '' : 's'} toggled — release to commit the changes as one edit.`;
       return `
         <div class="tool-draft" data-break-draft="${painted === null ? 'idle' : 'dragging'}">
-          <p class="panel-hint">${escapeHtml(status)} Already-cut holes are skipped. Esc cancels the gesture and returns to Select.</p>
+          <p class="panel-hint">${escapeHtml(status)} Existing breaks are removed; uncut holes are cut. Esc cancels the gesture and returns to Select.</p>
         </div>
       `;
     }
@@ -863,12 +863,28 @@ export function createApp(
     return null;
   }
 
-  function computeBreakPreview(state: AppState): HoleRef[] | null {
-    const { doc, ui } = state;
+  function breakPreviewHoles(state: AppState): HoleRef[] | null {
+    const { ui } = state;
     if (ui.mode !== 'layout' || ui.tool !== 'break') return null;
     if (ui.breakDrag) return ui.breakDrag;
-    if (ui.hover && !isHoleCut(doc.cuts, ui.hover.hole)) return [ui.hover.hole];
+    if (ui.hover) return [ui.hover.hole];
     return null;
+  }
+
+  function computeBreakPreview(state: AppState): HoleRef[] | null {
+    const { doc } = state;
+    const holes = breakPreviewHoles(state);
+    if (!holes) return null;
+    const uncut = holes.filter((hole) => !isHoleCut(doc.cuts, hole));
+    return uncut.length > 0 ? uncut : null;
+  }
+
+  function computeBreakRemovePreview(state: AppState): HoleRef[] | null {
+    const { doc } = state;
+    const holes = breakPreviewHoles(state);
+    if (!holes) return null;
+    const cut = holes.filter((hole) => isHoleCut(doc.cuts, hole));
+    return cut.length > 0 ? cut : null;
   }
 
   function buildOverlays(state: AppState, check: CheckResult): OverlayState | undefined {
@@ -876,6 +892,7 @@ export function createApp(
     const ghost = computeGhost(state);
     const wirePreview = computeWirePreview(state);
     const breakPreview = computeBreakPreview(state);
+    const breakRemovePreview = computeBreakRemovePreview(state);
     const selected = ui.mode === 'layout' ? ui.selection : null;
 
     const highlightHoles = new Set<string>();
@@ -902,6 +919,7 @@ export function createApp(
       !ghost &&
       !wirePreview &&
       !(breakPreview && breakPreview.length > 0) &&
+      !(breakRemovePreview && breakRemovePreview.length > 0) &&
       !hasHighlights &&
       !hasShorts &&
       !hasWarnings
@@ -913,6 +931,7 @@ export function createApp(
       ghost,
       wirePreview,
       breakPreview,
+      breakRemovePreview,
       highlightHoles: highlightHoles.size > 0 ? highlightHoles : undefined,
       highlightPins: highlightPins.size > 0 ? highlightPins : undefined,
       highlightWires: highlightWires.size > 0 ? highlightWires : undefined,
@@ -1943,8 +1962,9 @@ export function createApp(
   }
 
   /**
-   * Complete (or cancel) a break gesture. On success all holes painted by the
-   * gesture are committed as a single document edit, one undo entry.
+   * Complete (or cancel) a break gesture. On success every hole visited by the
+   * gesture is toggled (uncut holes cut, existing breaks removed) and
+   * committed as a single document edit, one undo entry.
    */
   function finishBreakGesture(cancelled: boolean): void {
     if (!breakGesture) return;
@@ -1957,14 +1977,19 @@ export function createApp(
       store.updateUI({ breakDrag: null, message: null });
       return;
     }
-    const { doc } = store.getState();
-    const result = addCuts(doc, gesture.painted);
+    const { doc, ui } = store.getState();
+    const result = toggleCuts(doc, gesture.painted);
     if (!result.ok) {
       store.updateUI({ breakDrag: null, message: result.error });
       return;
     }
+    const removedIds = new Set(result.removed.map((cut) => cut.id));
+    const selection =
+      ui.selection?.kind === 'cut' && removedIds.has(ui.selection.id)
+        ? null
+        : ui.selection;
     if (result.doc !== doc) store.setDocument(result.doc);
-    store.updateUI({ breakDrag: null, message: null });
+    store.updateUI({ breakDrag: null, selection, message: null });
   }
 
   function finishDrag(event: PointerEvent, cancelled: boolean): void {

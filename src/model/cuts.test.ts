@@ -7,6 +7,7 @@ import {
   cutCoveringHole,
   deleteCut,
   isHoleCut,
+  toggleCuts,
 } from './cuts';
 import type { VerocadDocument } from './types';
 
@@ -117,6 +118,73 @@ describe('strip-break edits', () => {
   it('rejects a batch containing any off-board hole without changing anything', () => {
     const doc = baseDoc();
     const batch = addCuts(doc, [
+      { strip: 0, position: 1 },
+      { strip: 9, position: 0 },
+    ]);
+    expect(batch.ok).toBe(false);
+    if (!batch.ok) expect(batch.error).toContain('outside the board');
+    expect(doc.cuts).toEqual([]);
+  });
+
+  it('toggles a batch: uncut holes are cut and existing breaks are removed as one edit', () => {
+    const first = addCut(baseDoc(), { strip: 1, position: 2 });
+    if (!first.ok) throw new Error('expected cut');
+    const second = addCut(first.doc, { strip: 1, position: 5 });
+    if (!second.ok) throw new Error('expected cut');
+
+    const toggled = toggleCuts(second.doc, [
+      { strip: 1, position: 2 }, // existing break: remove
+      { strip: 1, position: 5 }, // existing break: remove (duplicate below)
+      { strip: 1, position: 5 },
+      { strip: 2, position: 2 }, // uncut: add
+      { strip: 3, position: 5 }, // uncut: add
+    ]);
+    expect(toggled.ok).toBe(true);
+    if (!toggled.ok) return;
+    expect(toggled.removed.map((cut) => cut.id).sort()).toEqual(
+      [first.cut.id, second.cut.id].sort(),
+    );
+    expect(toggled.added.map((cut) => [cut.strip, cut.centre, cut.extent])).toEqual([
+      [2, 2, AT_HOLE_CUT_EXTENT],
+      [3, 5, AT_HOLE_CUT_EXTENT],
+    ]);
+    expect(toggled.doc).not.toBe(second.doc);
+    expect(second.doc.cuts).toHaveLength(2);
+    expect(toggled.doc.cuts.map((cut) => [cut.strip, cut.centre])).toEqual([
+      [2, 2],
+      [3, 5],
+    ]);
+    const ids = toggled.doc.cuts.map((cut) => cut.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('toggles a single hole on or off and returns the same document for duplicates only', () => {
+    const base = baseDoc();
+    const on = toggleCuts(base, [{ strip: 2, position: 4 }]);
+    expect(on.ok).toBe(true);
+    if (!on.ok) return;
+    expect(on.added).toHaveLength(1);
+    expect(on.removed).toEqual([]);
+    expect(on.doc.cuts).toHaveLength(1);
+
+    const off = toggleCuts(on.doc, [{ strip: 2, position: 4 }]);
+    expect(off.ok).toBe(true);
+    if (!off.ok) return;
+    expect(off.added).toEqual([]);
+    expect(off.removed).toEqual([on.added[0]]);
+    expect(off.doc.cuts).toEqual([]);
+
+    const unchanged = toggleCuts(base, []);
+    expect(unchanged.ok).toBe(true);
+    if (!unchanged.ok) return;
+    expect(unchanged.doc).toBe(base);
+    expect(unchanged.added).toEqual([]);
+    expect(unchanged.removed).toEqual([]);
+  });
+
+  it('rejects a toggle batch containing any off-board hole without changing anything', () => {
+    const doc = baseDoc();
+    const batch = toggleCuts(doc, [
       { strip: 0, position: 1 },
       { strip: 9, position: 0 },
     ]);

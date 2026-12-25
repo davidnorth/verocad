@@ -84,6 +84,12 @@ export interface OverlayState {
    * overlays layer; the document is only changed on release.
    */
   breakPreview?: readonly HoleRef[] | null;
+  /**
+   * Holes whose existing breaks the Break tool is about to remove (hover
+   * preview or toggled-off holes in a press-drag gesture). Drawn as dashed
+   * break marks so removals are distinct from live cuts.
+   */
+  breakRemovePreview?: readonly HoleRef[] | null;
 }
 
 export interface BoardSvgOptions {
@@ -334,6 +340,24 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
       );
     }
     parts.push(`<g data-break-preview-layer="true">${previewParts.join('')}</g>`);
+  }
+
+  if (overlays.breakRemovePreview && overlays.breakRemovePreview.length > 0) {
+    const previewParts: string[] = [];
+    for (const hole of overlays.breakRemovePreview) {
+      const c = holeCenter(board, hole);
+      previewParts.push(
+        `<g data-break-remove-preview="${holeKey(hole)}" stroke="${PALETTE.break}" stroke-width="0.09" stroke-linecap="round" stroke-dasharray="0.14 0.12" stroke-opacity="0.8">` +
+          `<title>Remove break on strip ${hole.strip} at position ${hole.position}</title>` +
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.48" fill="${PALETTE.break}" fill-opacity="0.12" stroke="none"/>` +
+          `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y - BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y + BREAK_ARM)}"/>` +
+          `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y + BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y - BREAK_ARM)}"/>` +
+          `</g>`,
+      );
+    }
+    parts.push(
+      `<g data-break-remove-preview-layer="true">${previewParts.join('')}</g>`,
+    );
   }
 
   if (overlays.wirePreview) {

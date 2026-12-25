@@ -47,9 +47,10 @@ component kind, wires, cuts, warnings and shorted/open/fulfilled/empty nets.
 5. **Wire (W)** — click a start hole then an end hole at the same position on a different
    strip. Wires connect only their endpoints; crossing intermediate strips does not join
    them. Diagonal, same-strip and duplicate wires are rejected.
-6. **Break (B)** — click a hole to cut its strip (isolating that hole and splitting the
-   copper). Press and drag to cut every hole entered; the whole drag is one undo step.
-   **Esc** cancels gestures without committing.
+6. **Break (B)** — click a hole to toggle its break: an uncut hole is cut (isolating it
+   and splitting the copper), while clicking an existing break removes it. Press and drag
+   to toggle every hole entered; the whole drag is one undo step. **Esc** cancels
+   gestures without committing.
 
 ### Nets mode
 
