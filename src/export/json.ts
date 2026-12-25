@@ -298,6 +298,7 @@ interface ParseContext {
   knownPinRefs: Set<string>;
   pinOwner: Map<string, string>;
   wirePairs: Map<string, string>;
+  cutIntervals: Map<string, string>;
   checkPinExistence: boolean;
 }
 
@@ -564,6 +565,16 @@ function parseCut(value: unknown, index: number, ctx: ParseContext): Cut | null 
       ctx.errors.push(
         `${path}: cut interval [${lo}, ${hi}] lies outside the board's strip length (${ctx.board.holesPerStrip} holes).`,
       );
+    } else {
+      const key = `${strip}|${centre}|${extent}`;
+      const previous = ctx.cutIntervals.get(key);
+      if (previous) {
+        ctx.errors.push(
+          `${path}: duplicate cut on strip ${strip} at centre ${centre} with extent ${extent} (already at ${previous}).`,
+        );
+      } else {
+        ctx.cutIntervals.set(key, path);
+      }
     }
   }
 
@@ -698,6 +709,7 @@ export function parseDocument(text: string): ParseDocumentResult {
     knownPinRefs: new Set<string>(),
     pinOwner: new Map<string, string>(),
     wirePairs: new Map<string, string>(),
+    cutIntervals: new Map<string, string>(),
     checkPinExistence: true,
   };
 

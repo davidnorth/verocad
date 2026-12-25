@@ -181,6 +181,24 @@ describe('createAutosaver debounce', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('saves a newly loaded document after cancelling a pending write (Open flow)', () => {
+    vi.useFakeTimers();
+    const storage = new MemoryStorage();
+    const autosaver = createAutosaver(storage, { delayMs: 100 });
+    autosaver.schedule(createEmptyDocument({ strips: 2 }));
+    autosaver.cancel();
+
+    const loaded = createEmptyDocument({ strips: 9, holesPerStrip: 11 });
+    autosaver.schedule(loaded);
+    vi.advanceTimersByTime(100);
+    const read = readAutosave(storage);
+    expect(read.status).toBe('ok');
+    if (read.status === 'ok') {
+      expect(read.doc.board.strips).toBe(9);
+      expect(read.doc.board.holesPerStrip).toBe(11);
+    }
+  });
+
   it('calls onError when the debounced write fails', () => {
     vi.useFakeTimers();
     const errors: string[] = [];

@@ -128,8 +128,8 @@ function shellMarkup(): string {
       <header class="topbar">
         <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Verocad</div>
         <nav class="mode-tabs" role="tablist" aria-label="Mode">
-          <button type="button" class="mode-tab" id="mode-layout" data-mode="layout" role="tab" aria-selected="true">Layout</button>
-          <button type="button" class="mode-tab" id="mode-nets" data-mode="nets" role="tab" aria-selected="false">Nets</button>
+          <button type="button" class="mode-tab" id="mode-layout" data-mode="layout" role="tab" aria-selected="true" aria-controls="mode-panel">Layout</button>
+          <button type="button" class="mode-tab" id="mode-nets" data-mode="nets" role="tab" aria-selected="false" aria-controls="mode-panel">Nets</button>
         </nav>
         <div class="topbar-spacer"></div>
         <span class="board-summary" id="board-summary"></span>
@@ -138,10 +138,11 @@ function shellMarkup(): string {
         <input type="file" id="open-file" accept=".json,application/json" hidden>
         <button type="button" class="btn" id="save-button" title="Save the design as a Verocad JSON file">Save</button>
         <button type="button" class="btn" id="export-button" title="Export a true-scale PNG for printing">Export PNG</button>
-        <button type="button" class="btn" id="undo-button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" disabled>Undo</button>
-        <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" disabled>Redo</button>
+        <button type="button" class="btn" id="undo-button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
+        <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
         <button type="button" class="btn" id="orientation-toggle" title="Toggle orientation (rotate the whole design 90°)">Orientation: Horizontal</button>
         <button type="button" class="btn" id="fit-button" title="Zoom to fit the whole board">Fit</button>
+        <button type="button" class="btn" id="help-button" title="Keyboard shortcuts and controls (?)" aria-label="Keyboard shortcuts and controls" aria-keyshortcuts="?">Shortcuts</button>
       </header>
       <div class="app-body">
         <aside class="sidebar" aria-label="Sidebar">
@@ -161,7 +162,7 @@ function shellMarkup(): string {
             </form>
             <p class="panel-hint">Ranges: 1–100 strips × 1–200 holes. Shrinking is refused if it would cut off placed content.</p>
           </section>
-          <div class="mode-panels" id="mode-panel" aria-live="polite"></div>
+          <div class="mode-panels" id="mode-panel" role="tabpanel" aria-labelledby="mode-layout" aria-live="polite"></div>
         </aside>
         <main class="canvas-area" id="canvas-area">
           <svg id="board-svg" class="board-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Stripboard"></svg>
@@ -188,6 +189,45 @@ function shellMarkup(): string {
           <button type="submit" class="btn btn-primary" id="export-confirm">Export</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="help-dialog" class="export-dialog help-dialog" aria-labelledby="help-dialog-title">
+      <div class="export-form">
+        <h2 id="help-dialog-title" class="export-title">Shortcuts &amp; controls</h2>
+        <div class="help-sections">
+          <section class="help-section">
+            <h3 class="help-heading">General</h3>
+            <dl class="help-list">
+              <div><dt><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></dt><dd>Undo (both modes)</dd></div>
+              <div><dt><kbd>⇧⌘/Ctrl</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></dt><dd>Redo</dd></div>
+              <div><dt><kbd>Esc</kbd></dt><dd>Cancel a gesture or return to Select</dd></div>
+              <div><dt><kbd>?</kbd></dt><dd>Open this shortcut help</dd></div>
+              <div><dt>Wheel / drag background</dt><dd>Zoom around the pointer / pan the board</dd></div>
+            </dl>
+          </section>
+          <section class="help-section">
+            <h3 class="help-heading">Layout mode</h3>
+            <dl class="help-list">
+              <div><dt><kbd>V</kbd></dt><dd>Select tool</dd></div>
+              <div><dt><kbd>A</kbd></dt><dd>Ad-hoc part: click pins, Enter finishes, Backspace removes last</dd></div>
+              <div><dt><kbd>W</kbd></dt><dd>Wire tool: click start and end holes in one column</dd></div>
+              <div><dt><kbd>B</kbd></dt><dd>Break tool: click a hole, or drag to cut every hole entered</dd></div>
+              <div><dt><kbd>R</kbd></dt><dd>Rotate the selected component 90° about pin 1</dd></div>
+              <div><dt><kbd>Delete</kbd> / <kbd>Backspace</kbd></dt><dd>Delete the selected component, wire or break</dd></div>
+            </dl>
+          </section>
+          <section class="help-section">
+            <h3 class="help-heading">Nets mode</h3>
+            <dl class="help-list">
+              <div><dt>Click a pin</dt><dd>Add or remove it from the active net (confirm to move)</dd></div>
+              <div><dt>Hover a pin</dt><dd>Probe its whole physical net on the board</dd></div>
+              <div><dt>Hover a warning</dt><dd>Highlight the offending pin, wire or copper</dd></div>
+            </dl>
+          </section>
+        </div>
+        <div class="export-actions">
+          <button type="button" class="btn btn-primary" id="help-close">Close</button>
+        </div>
+      </div>
     </dialog>
   `;
 }
@@ -287,6 +327,9 @@ export function createApp(
   const exportPresetButtons = [
     ...exportDialog.querySelectorAll<HTMLButtonElement>('[data-dpi-preset]'),
   ];
+  const helpButton = query<HTMLButtonElement>(root, '#help-button');
+  const helpDialog = query<HTMLDialogElement>(root, '#help-dialog');
+  const helpCloseButton = query<HTMLButtonElement>(root, '#help-close');
   const undoButton = query<HTMLButtonElement>(root, '#undo-button');
   const redoButton = query<HTMLButtonElement>(root, '#redo-button');
   const sizeForm = query<HTMLFormElement>(root, '#board-size-form');
@@ -359,9 +402,16 @@ export function createApp(
     return kindFromTemplate(type, count);
   }
 
-  function toolButton(ui: UIState, tool: Tool, label: string, title: string): string {
+  function toolButton(
+    ui: UIState,
+    tool: Tool,
+    label: string,
+    title: string,
+    shortcut?: string,
+  ): string {
     const active = ui.tool === tool;
-    return `<button type="button" class="tool-btn${active ? ' is-active' : ''}" data-tool="${tool}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(title)}">${escapeHtml(label)}</button>`;
+    const keys = shortcut ? ` aria-keyshortcuts="${escapeHtml(shortcut)}"` : '';
+    return `<button type="button" class="tool-btn${active ? ' is-active' : ''}" data-tool="${tool}" aria-pressed="${active ? 'true' : 'false'}"${keys} title="${escapeHtml(title)}">${escapeHtml(label)}</button>`;
   }
 
   function toolsPanelMarkup(ui: UIState): string {
@@ -376,7 +426,7 @@ export function createApp(
       <section class="panel">
         <h2 class="panel-title">Layout tools</h2>
         <div class="tool-grid">
-          ${toolButton(ui, 'select', 'Select (V)', 'Select components, wires and breaks; drag to move (V, Esc)')}
+          ${toolButton(ui, 'select', 'Select (V)', 'Select components, wires and breaks; drag to move (V, Esc)', 'v')}
         </div>
         <div class="tool-row">
           ${countInput('dip', DIP_PIN_COUNT, 'DIP pin count')}
@@ -395,11 +445,11 @@ export function createApp(
           ${toolButton(ui, 'terminal', 'Terminal', 'Place a single-pin terminal')}
         </div>
         <div class="tool-row tool-row-pair">
-          ${toolButton(ui, 'adhoc', 'Ad-hoc (A)', 'Click holes in pin order to build a custom part; Enter or Finish places it, Backspace removes the last pin, Esc cancels (A)')}
-          ${toolButton(ui, 'wire', 'Wire (W)', 'Click a start hole then an end hole in the same position to draw a jumper wire; Esc cancels (W)')}
+          ${toolButton(ui, 'adhoc', 'Ad-hoc (A)', 'Click holes in pin order to build a custom part; Enter or Finish places it, Backspace removes the last pin, Esc cancels (A)', 'a')}
+          ${toolButton(ui, 'wire', 'Wire (W)', 'Click a start hole then an end hole in the same position to draw a jumper wire; Esc cancels (W)', 'w')}
         </div>
         <div class="tool-grid">
-          ${toolButton(ui, 'break', 'Break (B)', 'Click a hole to cut its strip, or press and drag down a column to cut every hole entered; Esc cancels (B)')}
+          ${toolButton(ui, 'break', 'Break (B)', 'Click a hole to cut its strip, or press and drag down a column to cut every hole entered; Esc cancels (B)', 'b')}
         </div>
         ${toolDraftMarkup(ui)}
         <p class="panel-hint">Pick a tool, then click holes on the board. The tool stays active until Esc or Select.</p>
@@ -914,6 +964,10 @@ export function createApp(
         'aria-label',
         `Toggle orientation, currently ${label.toLowerCase()}`,
       );
+      svg.setAttribute(
+        'aria-label',
+        `Stripboard, ${doc.board.strips} strips by ${doc.board.holesPerStrip} holes, ${label.toLowerCase()} orientation`,
+      );
     }
 
     const check = checkResultFor(doc);
@@ -959,6 +1013,10 @@ export function createApp(
         button.setAttribute('aria-selected', active ? 'true' : 'false');
         button.classList.toggle('is-active', active);
       }
+      modePanel.setAttribute(
+        'aria-labelledby',
+        ui.mode === 'layout' ? 'mode-layout' : 'mode-nets',
+      );
       modePanel.innerHTML =
         ui.mode === 'layout'
           ? layoutPanelMarkup(state, check)
@@ -967,7 +1025,17 @@ export function createApp(
     syncSidebar(state);
 
     const toolClass =
-      ui.mode === 'layout' ? (ui.tool === 'select' ? 'tool-select' : 'tool-place') : 'tool-nets';
+      ui.mode !== 'layout'
+        ? 'tool-nets'
+        : ui.tool === 'select'
+          ? 'tool-select'
+          : ui.tool === 'wire'
+            ? 'tool-wire'
+            : ui.tool === 'break'
+              ? 'tool-break'
+              : ui.tool === 'adhoc'
+                ? 'tool-adhoc'
+                : 'tool-place';
     if (renderedToolClass !== toolClass) {
       if (renderedToolClass) svg.classList.remove(renderedToolClass);
       svg.classList.add(toolClass);
@@ -1091,7 +1159,16 @@ export function createApp(
       return;
     }
     store.setDocument(result.doc);
-    store.updateUI({ selection: null, drag: null, hover: null, message: null });
+    store.updateUI({
+      selection: null,
+      drag: null,
+      hover: null,
+      pointer: null,
+      hoverPinRef: null,
+      hoverWarningKey: null,
+      pinnedWarningKey: null,
+      message: null,
+    });
   }
 
   function applyRenameNet(netId: string, input: HTMLInputElement): void {
@@ -1116,11 +1193,17 @@ export function createApp(
     }
     if (result.doc !== doc) {
       store.setDocument(result.doc);
+      store.updateUI({
+        hoverPinRef: null,
+        hoverWarningKey: null,
+        pinnedWarningKey: null,
+        message: null,
+      });
     } else {
       const current = doc.components.find((item) => item.id === componentId);
       if (current) input.value = current.ref;
+      store.updateUI({ message: null });
     }
-    store.updateUI({ message: null });
   }
 
   function applyRenamePin(
@@ -1139,12 +1222,18 @@ export function createApp(
     }
     if (result.doc !== doc) {
       store.setDocument(result.doc);
+      store.updateUI({
+        hoverPinRef: null,
+        hoverWarningKey: null,
+        pinnedWarningKey: null,
+        message: null,
+      });
     } else {
       const component = doc.components.find((item) => item.id === componentId);
       const pin = component?.pins[pinIndex];
       if (pin) input.value = pin.name;
+      store.updateUI({ message: null });
     }
-    store.updateUI({ message: null });
   }
 
   function applyColour(componentId: string, colour: string | undefined): void {
@@ -1546,8 +1635,17 @@ export function createApp(
   orientationButton.addEventListener('click', () => {
     const { doc } = store.getState();
     const next: Orientation = doc.board.orientation === 'horizontal' ? 'vertical' : 'horizontal';
+    cancelBreakGesture();
+    if (drag) cancelDragGesture(false);
+    cancelPanGesture();
     store.setDocument(withOrientation(doc, next));
-    fitToCanvas({ message: null });
+    fitToCanvas({
+      message: null,
+      hover: null,
+      pointer: null,
+      drag: null,
+      breakDrag: null,
+    });
   });
 
   // Fit button.
@@ -1716,6 +1814,28 @@ export function createApp(
     setExportStatus(null);
   });
 
+  // ----- Shortcut help dialog ----------------------------------------------
+
+  function openHelpDialog(): void {
+    if (exportDialog.open || helpDialog.open) return;
+    helpDialog.showModal();
+    helpCloseButton.focus();
+  }
+
+  helpButton.addEventListener('click', openHelpDialog);
+  helpCloseButton.addEventListener('click', () => {
+    if (helpDialog.open) helpDialog.close();
+  });
+  helpDialog.addEventListener('click', (event) => {
+    if (event.target === helpDialog) helpDialog.close();
+  });
+  helpDialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && helpDialog.open) {
+      event.preventDefault();
+      helpDialog.close();
+    }
+  });
+
   // Flush a pending debounced autosave before the page goes away.
   window.addEventListener('beforeunload', () => autosaver.flush());
   window.addEventListener('pagehide', () => autosaver.flush());
@@ -1734,8 +1854,18 @@ export function createApp(
       store.updateUI({ message: result.error });
       return;
     }
+    cancelBreakGesture();
+    if (drag) cancelDragGesture(false);
     store.setDocument(result.doc);
-    fitToCanvas({ message: null });
+    fitToCanvas({
+      message: null,
+      hover: null,
+      pointer: null,
+      drag: null,
+      breakDrag: null,
+      adhocDraft: [],
+      wireStart: null,
+    });
   });
 
   // ----- Board viewport and pointer interactions ---------------------------
@@ -1872,7 +2002,9 @@ export function createApp(
     svg.classList.remove('is-panning');
     if (!cancelled && !gesture.moved && gesture.clearSelectionOnClick) {
       const { ui } = store.getState();
-      if (ui.selection !== null) store.updateUI({ selection: null });
+      if (ui.selection !== null || ui.message !== null) {
+        store.updateUI({ selection: null, message: null });
+      }
     }
   }
 
@@ -2250,6 +2382,8 @@ export function createApp(
   }
 
   window.addEventListener('keydown', (event) => {
+    // Modal dialogs handle their own keyboard interaction (Escape, Enter, tab).
+    if (exportDialog.open || helpDialog.open) return;
     const target = event.target as HTMLElement | null;
     const editing =
       !!target &&
@@ -2305,6 +2439,10 @@ export function createApp(
       case 'delete':
         event.preventDefault();
         deleteSelected();
+        return;
+      case 'help':
+        event.preventDefault();
+        openHelpDialog();
         return;
       case 'tool':
         activateTool(command.tool);

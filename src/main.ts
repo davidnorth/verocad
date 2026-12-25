@@ -4,6 +4,7 @@ import { createDemoDocument } from './model/demo';
 import { PALETTE } from './render/palette';
 import { createApp } from './ui/app';
 import {
+  clearAutosave,
   formatAutosaveError,
   getBrowserStorage,
   readAutosave,
@@ -30,6 +31,9 @@ if (app) {
       initialDoc = createEmptyDocument();
       if (restored.status === 'invalid') {
         initialMessage = formatAutosaveError(restored.errors);
+        // Drop the corrupt slot so a reload starts clean after the user has
+        // been told why the previous autosave was ignored.
+        clearAutosave(storage);
       }
     }
   }

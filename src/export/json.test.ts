@@ -338,6 +338,18 @@ describe('parseDocument validation', () => {
     const beforeStart = demoRaw();
     beforeStart.cuts[0] = { id: 'k9', strip: 0, centre: 0, extent: 1 };
     expectError(parseRaw(beforeStart), /cuts\[0\]: cut interval .* outside the board's strip length/);
+
+    const duplicate = demoRaw();
+    duplicate.cuts.push({ id: 'k99', strip: 0, centre: 15, extent: 0.5 });
+    expectError(
+      parseRaw(duplicate),
+      /cuts\[5\]: duplicate cut on strip 0 at centre 15 with extent 0\.5 \(already at cuts\[0\]\)/,
+    );
+
+    // Cuts on the same strip at different centres are independent.
+    const sameStrip = demoRaw();
+    sameStrip.cuts.push({ id: 'k99', strip: 0, centre: 20, extent: 0.5 });
+    expect(parseRaw(sameStrip).ok).toBe(true);
   });
 
   it('rejects invalid nets: names, missing pinRefs, duplicate assignment', () => {

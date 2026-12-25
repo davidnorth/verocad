@@ -148,6 +148,23 @@ describe('SVG board renderer', () => {
     expect(colouredBodies).not.toContain(`fill="${PALETTE.body}"`);
   });
 
+  it('squeezes very long component labels so they stay inside the body', () => {
+    const longRef = `U${'X'.repeat(120)}`;
+    const doc = makeDoc({ components: [{ ...component, ref: longRef }] });
+    const bodies = layerSlice(renderBoardContent(doc), 'bodies');
+    expect(bodies).toContain(`data-body-label="true">${longRef}</text>`);
+    expect(bodies).toContain('textLength=');
+    expect(bodies).toContain('lengthAdjust="spacingAndGlyphs"');
+
+    // Short labels are left untouched.
+    const shortBodies = layerSlice(
+      renderBoardContent(makeDoc({ components: [component] })),
+      'bodies',
+    );
+    expect(shortBodies).not.toContain('textLength=');
+    expect(shortBodies).not.toContain('lengthAdjust=');
+  });
+
   it('omits the label and pin-1 marker for a terminal', () => {
     const terminal: Component = {
       id: 'c9',

@@ -11,6 +11,7 @@ import type { Mode, Tool } from './store';
  * - While typing in an input / textarea / select / contentEditable, only
  *   Escape is handled (it blurs the field); every other shortcut is ignored.
  * - Undo/redo work in both modes; Escape cancels/returns to Select in Layout.
+ * - `?` opens the shortcut help in both modes.
  * - Layout tool shortcuts: V Select, A Ad-hoc, W Wire, B Break.
  * - Layout actions: R rotate, Delete/Backspace delete selection; in the
  *   ad-hoc tool Enter finishes and Backspace removes the last draft pin.
@@ -39,6 +40,7 @@ export type ShortcutCommand =
   | { type: 'adhoc-backspace' }
   | { type: 'rotate' }
   | { type: 'delete' }
+  | { type: 'help' }
   | { type: 'tool'; tool: Tool };
 
 /** Resolve a key press into an app command, or null when unhandled. */
@@ -62,6 +64,7 @@ export function resolveShortcut(
   }
 
   if (input.key === 'Escape') return { type: 'cancel' };
+  if (input.key === '?') return { type: 'help' };
   if (context.mode !== 'layout') return null;
 
   if (context.tool === 'adhoc') {

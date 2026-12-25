@@ -80,6 +80,19 @@ describe('shortcut mapping', () => {
     }
   });
 
+  it('opens shortcut help with ? in both modes but not while editing', () => {
+    expect(resolveShortcut({ key: '?', shift: true }, layout())).toEqual({
+      type: 'help',
+    });
+    expect(resolveShortcut({ key: '?' }, nets)).toEqual({ type: 'help' });
+    expect(
+      resolveShortcut(
+        { key: '?', shift: true },
+        { editing: true, mode: 'layout', tool: 'select' },
+      ),
+    ).toBeNull();
+  });
+
   it('handles ad-hoc Enter finish and Backspace remove-last-pin', () => {
     expect(resolveShortcut({ key: 'Enter' }, layout('adhoc'))).toEqual({
       type: 'finish-adhoc',

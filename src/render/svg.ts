@@ -157,8 +157,15 @@ function stripSegmentRect(board: BoardLike, strip: number, start: number, end: n
   return { x: x - COPPER_THICKNESS / 2, y, w: COPPER_THICKNESS, h };
 }
 
-function componentLabel(board: BoardLike, component: Component, rect: Rect): string {
-  if (component.kind.type === 'terminal') return '';
+interface LabelLayout {
+  center: Point;
+  fontSize: number;
+  rotate: boolean;
+  /** Width to squeeze into with textLength when a very long ref still overflows. */
+  squeezeWidth: number | null;
+}
+
+function labelLayout(board: BoardLike, component: Component, rect: Rect): LabelLayout {
   const center = canonicalToLogical(
     board,
     component.body.strip + component.body.height / 2,
@@ -173,10 +180,33 @@ function componentLabel(board: BoardLike, component: Component, rect: Rect): str
   if (estimatedWidth(fontSize) > available) {
     fontSize = Math.max(0.16, available / (textLength * 0.62));
   }
-  const transform = rotate
-    ? ` transform="rotate(-90 ${num(center.x)} ${num(center.y)})"`
+  // Very long references can still overflow at the minimum font size; squeeze
+  // them to the available length so labels never spill across the board.
+  const squeezeWidth = estimatedWidth(fontSize) > available + 1e-6 ? available : null;
+  return { center, fontSize, rotate, squeezeWidth };
+}
+
+function labelMarkup(
+  board: BoardLike,
+  component: Component,
+  rect: Rect,
+  fill: string,
+  dataAttribute: string,
+): string {
+  const layout = labelLayout(board, component, rect);
+  const transform = layout.rotate
+    ? ` transform="rotate(-90 ${num(layout.center.x)} ${num(layout.center.y)})"`
     : '';
-  return `<text x="${num(center.x)}" y="${num(center.y)}" fill="${PALETTE.bodyDetail}" font-family="${FONT_FAMILY}" font-size="${num(fontSize)}" font-weight="600" text-anchor="middle" dominant-baseline="central"${transform} data-body-label="true">${escapeXml(component.ref)}</text>`;
+  const squeeze =
+    layout.squeezeWidth === null
+      ? ''
+      : ` textLength="${num(layout.squeezeWidth)}" lengthAdjust="spacingAndGlyphs"`;
+  return `<text x="${num(layout.center.x)}" y="${num(layout.center.y)}" fill="${escapeXml(fill)}" font-family="${FONT_FAMILY}" font-size="${num(layout.fontSize)}" font-weight="600" text-anchor="middle" dominant-baseline="central"${transform}${squeeze} ${dataAttribute}>${escapeXml(component.ref)}</text>`;
+}
+
+function componentLabel(board: BoardLike, component: Component, rect: Rect): string {
+  if (component.kind.type === 'terminal') return '';
+  return labelMarkup(board, component, rect, PALETTE.bodyDetail, 'data-body-label="true"');
 }
 
 function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined): string {
@@ -281,14 +311,8 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
       );
     }
     if (component.kind.type !== 'terminal') {
-      const center = canonicalToLogical(
-        board,
-        component.body.strip + component.body.height / 2,
-        component.body.position + component.body.width / 2,
-      );
-      const fontSize = clamp(Math.min(rect.w, rect.h) * 0.38, 0.24, 0.5);
       ghostParts.push(
-        `<text x="${num(center.x)}" y="${num(center.y)}" fill="${colour}" font-family="${FONT_FAMILY}" font-size="${num(fontSize)}" font-weight="600" text-anchor="middle" dominant-baseline="central">${escapeXml(component.ref)}</text>`,
+        labelMarkup(board, component, rect, colour, 'data-ghost-label="true"'),
       );
     }
     parts.push(

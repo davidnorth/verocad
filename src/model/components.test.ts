@@ -417,6 +417,19 @@ describe('renameComponentRef', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain('Component not found');
   });
+
+  it('accepts very long references and rewrites nets atomically', () => {
+    const doc = docWithDip();
+    const longRef = `U${'LONGREF'.repeat(20)}`;
+    const result = renameComponentRef(doc, 'c1', longRef);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.doc.components[0].ref).toBe(longRef);
+    expect(result.doc.nets[0].pins).toEqual([`${longRef}.1`, 'J1.1']);
+    expect(result.doc.nets[1].pins).toEqual([`${longRef}.2`]);
+    // Still a valid document for persistence round-trips.
+    expect(JSON.stringify(result.doc).length).toBeGreaterThan(longRef.length);
+  });
 });
 
 describe('renamePin', () => {

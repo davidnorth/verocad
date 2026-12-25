@@ -40,6 +40,13 @@ describe('validateBoardSize / resizeBoard', () => {
     }
   });
 
+  it('returns the same document for a no-op resize so history stays clean', () => {
+    const doc = docWithContent();
+    const result = resizeBoard(doc, doc.board.strips, doc.board.holesPerStrip);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.doc).toBe(doc);
+  });
+
   it('preserves orientation and all content when resizing', () => {
     const doc = withOrientation(docWithContent(), 'vertical');
     const result = resizeBoard(doc, 12, 24);

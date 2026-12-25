@@ -74,6 +74,54 @@ describe('short, probe and warning highlights', () => {
     expect(probeHighlights(check, 'NO_SUCH_PIN')).toBeNull();
   });
 
+  it('recomputes probe, short and warning highlights after document edits', () => {
+    const base = createEmptyDocument({ strips: 2, holesPerStrip: 5 });
+    const doc: VerocadDocument = {
+      ...base,
+      components: [
+        {
+          id: 'c1',
+          ref: 'R1',
+          kind: { type: 'adhoc' },
+          body: { strip: 0, position: 0, width: 4, height: 1 },
+          pins: [
+            { name: '1', hole: { strip: 0, position: 1 } },
+            { name: '2', hole: { strip: 0, position: 3 } },
+          ],
+        },
+      ],
+      nets: [
+        { id: 'n1', name: 'A', pins: ['R1.1'] },
+        { id: 'n2', name: 'B', pins: ['R1.2'] },
+      ],
+    };
+
+    const before = checkResultFor(doc);
+    expect(before.shortedPhysicalNetIds).toHaveLength(1);
+    const probeBefore = probeHighlights(before, 'R1.1')!;
+    expect(probeBefore.holes.has(holeKey({ strip: 0, position: 3 }))).toBe(true);
+
+    // Cutting between the two pins and through the second pin splits the
+    // strip, resolves the short, narrows the probe to the first copper segment
+    // and turns the cut-hole pin into a warning-only pin.
+    const edited: VerocadDocument = {
+      ...doc,
+      cuts: [
+        { id: 'k1', strip: 0, centre: 2, extent: 0.5 },
+        { id: 'k2', strip: 0, centre: 3, extent: 0.5 },
+      ],
+    };
+    const after = checkResultFor(edited);
+    expect(after).not.toBe(before);
+    expect(after.shortedPhysicalNetIds).toEqual([]);
+    expect(shortHighlights(after).holes.size).toBe(0);
+    const probeAfter = probeHighlights(after, 'R1.1')!;
+    expect(probeAfter.holes.has(holeKey({ strip: 0, position: 1 }))).toBe(true);
+    expect(probeAfter.holes.has(holeKey({ strip: 0, position: 3 }))).toBe(false);
+    // A cut-hole pin no longer probes.
+    expect(probeHighlights(after, 'R1.2')).toBeNull();
+  });
+
   it('maps each warning type to its board highlight and persistent warning styling', () => {
     const base = createEmptyDocument({ strips: 2, holesPerStrip: 5 });
     const doc: VerocadDocument = {

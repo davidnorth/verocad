@@ -107,6 +107,9 @@ export function resizeBoard(
 ): ResizeBoardResult {
   const check = validateBoardSize(doc, strips, holesPerStrip);
   if (!check.ok) return check;
+  if (doc.board.strips === strips && doc.board.holesPerStrip === holesPerStrip) {
+    return { ok: true, doc };
+  }
   return {
     ok: true,
     doc: { ...doc, board: { ...doc.board, strips, holesPerStrip } },
