@@ -72,6 +72,11 @@ export interface UIState {
   pinnedWarningKey: string | null;
   /** Screen-only X-ray view: component bodies drawn transparent. */
   bodiesTransparent: boolean;
+  /**
+   * Screen-only copper-side view: mirror the board horizontally and show only
+   * copper strips, holes and breaks (components, wires and pins hidden).
+   */
+  copperSide: boolean;
   /** Most recent user-facing status / error message, if any. */
   message: string | null;
 }
@@ -128,6 +133,7 @@ export function createInitialUI(): UIState {
     hoverWarningKey: null,
     pinnedWarningKey: null,
     bodiesTransparent: false,
+    copperSide: false,
     message: null,
   };
 }

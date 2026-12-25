@@ -26,6 +26,7 @@ import {
 } from '../export/png';
 import {
   boardExtent,
+  boardForView,
   holeAtPoint,
   logicalDeltaToCanonicalDelta,
   logicalToCanonical,
@@ -137,6 +138,7 @@ function shellMarkup(): string {
         <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
         <button type="button" class="btn" id="orientation-toggle" title="Toggle orientation (rotate the whole design 90°)">Orientation: Horizontal</button>
         <button type="button" class="btn" id="xray-toggle" title="Toggle X-ray view: make component bodies transparent to see wires underneath (X)" aria-pressed="false">X-ray: Off</button>
+        <button type="button" class="btn" id="copper-side-toggle" title="Toggle copper-side view: flip the board over to show only copper strips, holes and breaks (C)" aria-pressed="false">Copper side: Off</button>
         <button type="button" class="btn" id="fit-button" title="Zoom to fit the whole board">Fit</button>
         <button type="button" class="btn" id="help-button" title="Keyboard shortcuts and controls (?)" aria-label="Keyboard shortcuts and controls" aria-keyshortcuts="?">Shortcuts</button>
       </header>
@@ -202,6 +204,7 @@ function shellMarkup(): string {
               <div><dt><kbd>?</kbd></dt><dd>Open this shortcut help</dd></div>
               <div><dt>Wheel / drag background</dt><dd>Zoom around the pointer / pan the board</dd></div>
               <div><dt><kbd>X</kbd></dt><dd>Toggle X-ray view: transparent component bodies reveal wires underneath</dd></div>
+              <div><dt><kbd>C</kbd></dt><dd>Toggle copper-side view: flip the board to show only copper strips, holes and breaks</dd></div>
             </dl>
           </section>
           <section class="help-section">
@@ -313,6 +316,7 @@ export function createApp(
   const boardSummary = query<HTMLElement>(root, '#board-summary');
   const orientationButton = query<HTMLButtonElement>(root, '#orientation-toggle');
   const xrayButton = query<HTMLButtonElement>(root, '#xray-toggle');
+  const copperSideButton = query<HTMLButtonElement>(root, '#copper-side-toggle');
   const fitButton = query<HTMLButtonElement>(root, '#fit-button');
   const newButton = query<HTMLButtonElement>(root, '#new-button');
   const openButton = query<HTMLButtonElement>(root, '#open-button');
@@ -882,7 +886,8 @@ export function createApp(
       return { a, b, valid: validateWireEndpoints(doc, a, b) === null };
     }
     if (ui.pointer) {
-      return { a, b: logicalToCanonical(doc.board, ui.pointer), valid: false };
+      const viewBoard = boardForView(doc.board, ui.copperSide);
+      return { a, b: logicalToCanonical(viewBoard, ui.pointer), valid: false };
     }
     return null;
   }
@@ -987,6 +992,7 @@ export function createApp(
   // Render bookkeeping so pan/zoom do not rebuild the SVG content or sidebar.
   let renderedDoc: VerocadDocument | null = null;
   let renderedBodiesTransparent: boolean | null = null;
+  let renderedCopperSide: boolean | null = null;
   let renderedOverlayKey: string | null = null;
   let renderedLayoutKey: string | null = null;
   let renderedLayoutDoc: VerocadDocument | null = null;
@@ -1000,10 +1006,18 @@ export function createApp(
     xrayButton.classList.toggle('is-active', transparent);
   }
 
+  function syncCopperSideButton(copperSide: boolean): void {
+    copperSideButton.textContent = copperSide ? 'Copper side: On' : 'Copper side: Off';
+    copperSideButton.setAttribute('aria-pressed', copperSide ? 'true' : 'false');
+    copperSideButton.classList.toggle('is-active', copperSide);
+  }
+
   function render(state: AppState): void {
     const { doc, ui, history } = state;
     const docChanged = renderedDoc !== doc;
-    const viewChanged = renderedBodiesTransparent !== ui.bodiesTransparent;
+    const viewChanged =
+      renderedBodiesTransparent !== ui.bodiesTransparent ||
+      renderedCopperSide !== ui.copperSide;
 
     if (docChanged) {
       renderedDoc = doc;
@@ -1022,7 +1036,9 @@ export function createApp(
     }
     if (viewChanged) {
       renderedBodiesTransparent = ui.bodiesTransparent;
+      renderedCopperSide = ui.copperSide;
       syncXrayButton(ui.bodiesTransparent);
+      syncCopperSideButton(ui.copperSide);
     }
 
     const check = checkResultFor(doc);
@@ -1032,15 +1048,21 @@ export function createApp(
       renderedOverlayKey = overlayKey;
       // Base layers are rebuilt only when the document or view mode changes;
       // hover and drag previews update the trailing live overlays group on their own.
+      const viewOptions = {
+        transparentBodies: ui.bodiesTransparent,
+        copperSide: ui.copperSide,
+      };
       svg.innerHTML =
-        `<g data-live-base="true">${renderBoardContent(doc, undefined, {
-          transparentBodies: ui.bodiesTransparent,
-        })}</g>` +
-        `<g data-live-overlays="true" pointer-events="none">${renderOverlayLayer(doc, overlays)}</g>`;
+        `<g data-live-base="true">${renderBoardContent(doc, undefined, viewOptions)}</g>` +
+        `<g data-live-overlays="true" pointer-events="none">${renderOverlayLayer(doc, overlays, viewOptions)}</g>`;
     } else if (renderedOverlayKey !== overlayKey) {
       renderedOverlayKey = overlayKey;
       const liveOverlays = svg.querySelector<SVGGElement>('[data-live-overlays]');
-      if (liveOverlays) liveOverlays.innerHTML = renderOverlayLayer(doc, overlays);
+      if (liveOverlays) {
+        liveOverlays.innerHTML = renderOverlayLayer(doc, overlays, {
+          copperSide: ui.copperSide,
+        });
+      }
     }
 
     if (canvasSize.width > 0 && canvasSize.height > 0) {
@@ -1733,6 +1755,25 @@ export function createApp(
     store.updateUI({ bodiesTransparent: !ui.bodiesTransparent, message: null });
   });
 
+  // Copper-side view toggle: flip the board over and show only copper breaks.
+  function toggleCopperSide(): void {
+    cancelBreakGesture();
+    if (drag) cancelDragGesture(false);
+    cancelPanGesture();
+    lastAdhocClick = null;
+    const { ui } = store.getState();
+    store.updateUI({
+      copperSide: !ui.copperSide,
+      hover: null,
+      pointer: null,
+      drag: null,
+      breakDrag: null,
+      message: null,
+    });
+  }
+
+  copperSideButton.addEventListener('click', toggleCopperSide);
+
   // Fit button.
   fitButton.addEventListener('click', () => {
     fitToCanvas({ message: null });
@@ -2119,7 +2160,8 @@ export function createApp(
       return;
     }
     const logical = eventToLogical(event);
-    const hole = holeAtPoint(doc.board, logical);
+    const viewBoard = boardForView(doc.board, ui.copperSide);
+    const hole = holeAtPoint(viewBoard, logical);
     const nextHover: UIState['hover'] = hole ? { hole } : null;
     const wireTracking = ui.tool === 'wire' && ui.wireStart !== null;
     const nextPointer: Point | null = wireTracking ? logical : null;
@@ -2144,6 +2186,7 @@ export function createApp(
     if (event.button !== 0 && event.button !== 1) return;
     const { doc, ui } = store.getState();
     const logical = eventToLogical(event);
+    const viewBoard = boardForView(doc.board, ui.copperSide);
 
     // Middle button always pans.
     if (event.button === 1) {
@@ -2165,7 +2208,7 @@ export function createApp(
       event.preventDefault();
     } else {
       if (ui.tool === 'adhoc') {
-        const hole = holeAtPoint(doc.board, logical);
+        const hole = holeAtPoint(viewBoard, logical);
         if (hole) {
           event.preventDefault();
           // The second press of a double-click finishes the part instead of
@@ -2192,7 +2235,7 @@ export function createApp(
       }
 
       if (ui.tool === 'wire') {
-        const hole = holeAtPoint(doc.board, logical);
+        const hole = holeAtPoint(viewBoard, logical);
         if (hole) {
           event.preventDefault();
           handleWireClick(hole);
@@ -2204,12 +2247,12 @@ export function createApp(
       }
 
       if (ui.tool === 'break') {
-        const hole = holeAtPoint(doc.board, logical);
+        const hole = holeAtPoint(viewBoard, logical);
         if (hole) {
           event.preventDefault();
           cancelDragGesture(false);
           if (breakGesture) cancelBreakGesture();
-          const painted = beginBreakPaint(doc, logical);
+          const painted = beginBreakPaint({ board: viewBoard }, logical);
           breakGesture = {
             pointerId: event.pointerId,
             lastLogical: logical,
@@ -2238,7 +2281,7 @@ export function createApp(
           store.updateUI({ message: kindResult.error });
           return;
         }
-        const hole = holeAtPoint(doc.board, logical);
+        const hole = holeAtPoint(viewBoard, logical);
         if (hole) {
           event.preventDefault();
           tryPlaceAt(hole, kindResult.kind);
@@ -2335,7 +2378,7 @@ export function createApp(
       }
       const logical = eventToLogical(event);
       const delta = logicalDeltaToCanonicalDelta(
-        doc.board,
+        boardForView(doc.board, ui.copperSide),
         logical.x - gesture.startLogical.x,
         logical.y - gesture.startLogical.y,
       );
@@ -2358,7 +2401,7 @@ export function createApp(
       const logical = eventToLogical(event);
       const { doc } = store.getState();
       const painted = extendBreakPaint(
-        doc,
+        { board: boardForView(doc.board, store.getState().ui.copperSide) },
         gesture.painted,
         gesture.lastLogical,
         logical,
@@ -2523,6 +2566,9 @@ export function createApp(
           bodiesTransparent: !store.getState().ui.bodiesTransparent,
           message: null,
         });
+        return;
+      case 'toggle-copper-side':
+        toggleCopperSide();
         return;
       case 'tool':
         activateTool(command.tool);

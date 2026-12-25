@@ -1,6 +1,12 @@
 import type { BodyRect, Component, HoleRef, VerocadDocument } from '../model/types';
 import type { BoardLike, Point } from '../model/geometry';
-import { boardExtent, canonicalToLogical, holeCenter, holeKey } from '../model/geometry';
+import {
+  boardExtent,
+  boardForView,
+  canonicalToLogical,
+  holeCenter,
+  holeKey,
+} from '../model/geometry';
 import { pinRefOf } from '../model/refs';
 import { stripSegments } from '../model/strips';
 import { PALETTE } from './palette';
@@ -101,6 +107,12 @@ export interface BoardViewOptions {
    * underneath stay visible. Off by default for printing/export.
    */
   transparentBodies?: boolean;
+  /**
+   * Copper-side view: mirror the board horizontally (as seen from underneath)
+   * and show only the board, copper strips, holes and breaks. Components,
+   * wires, pins and their overlays are hidden. Off by default for export.
+   */
+  copperSide?: boolean;
 }
 
 export interface BoardSvgOptions extends BoardViewOptions {
@@ -231,12 +243,16 @@ function componentLabel(
   return labelMarkup(board, component, rect, fill, 'data-body-label="true"');
 }
 
-function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined): string {
+function renderOverlays(
+  doc: VerocadDocument,
+  overlays: OverlayState | undefined,
+  board = doc.board,
+  copperSide = false,
+): string {
   if (!overlays) return '';
-  const { board } = doc;
   const parts: string[] = [];
 
-  if (overlays.highlightWires && overlays.highlightWires.size > 0) {
+  if (!copperSide && overlays.highlightWires && overlays.highlightWires.size > 0) {
     for (const wire of doc.wires) {
       if (!overlays.highlightWires.has(wire.id)) continue;
       const a = holeCenter(board, wire.a);
@@ -260,7 +276,7 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     }
   }
 
-  if (overlays.highlightPins && overlays.highlightPins.size > 0) {
+  if (!copperSide && overlays.highlightPins && overlays.highlightPins.size > 0) {
     for (const component of doc.components) {
       for (const pin of component.pins) {
         const ref = pinRefOf(component, pin);
@@ -273,7 +289,7 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     }
   }
 
-  if (overlays.shortWires && overlays.shortWires.size > 0) {
+  if (!copperSide && overlays.shortWires && overlays.shortWires.size > 0) {
     for (const wire of doc.wires) {
       if (!overlays.shortWires.has(wire.id)) continue;
       const a = holeCenter(board, wire.a);
@@ -297,7 +313,7 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     }
   }
 
-  if (overlays.warningPins && overlays.warningPins.size > 0) {
+  if (!copperSide && overlays.warningPins && overlays.warningPins.size > 0) {
     for (const component of doc.components) {
       for (const pin of component.pins) {
         const ref = pinRefOf(component, pin);
@@ -310,7 +326,11 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     }
   }
 
-  if (overlays.warningWireEndpoints && overlays.warningWireEndpoints.length > 0) {
+  if (
+    !copperSide &&
+    overlays.warningWireEndpoints &&
+    overlays.warningWireEndpoints.length > 0
+  ) {
     for (const endpoint of overlays.warningWireEndpoints) {
       const c = holeCenter(board, endpoint.hole);
       parts.push(
@@ -319,7 +339,7 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     }
   }
 
-  if (overlays.ghost) {
+  if (!copperSide && overlays.ghost) {
     const { component, valid } = overlays.ghost;
     const colour = valid ? PALETTE.ghost : PALETTE.short;
     const rect = bodyLogicalRect(board, component.body);
@@ -376,7 +396,7 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     );
   }
 
-  if (overlays.wirePreview) {
+  if (!copperSide && overlays.wirePreview) {
     const { a, b, valid } = overlays.wirePreview;
     const p1 = holeCenter(board, a);
     const p2 = holeCenter(board, b);
@@ -394,7 +414,9 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
   const selected = overlays.selected;
   if (selected) {
     if (selected.kind === 'component') {
-      const component = doc.components.find((item) => item.id === selected.id);
+      const component = copperSide
+        ? undefined
+        : doc.components.find((item) => item.id === selected.id);
       if (component) {
         const rect = bodyLogicalRect(board, component.body);
         parts.push(
@@ -402,7 +424,9 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
         );
       }
     } else if (selected.kind === 'wire') {
-      const wire = doc.wires.find((item) => item.id === selected.id);
+      const wire = copperSide
+        ? undefined
+        : doc.wires.find((item) => item.id === selected.id);
       if (wire) {
         const a = holeCenter(board, wire.a);
         const b = holeCenter(board, wire.b);
@@ -433,8 +457,15 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
 export function renderOverlayLayer(
   doc: VerocadDocument,
   overlays: OverlayState | undefined,
+  view: BoardViewOptions = {},
 ): string {
-  return renderOverlays(doc, overlays);
+  const copperSide = view.copperSide === true;
+  return renderOverlays(
+    doc,
+    overlays,
+    boardForView(doc.board, copperSide),
+    copperSide,
+  );
 }
 
 /**
@@ -446,8 +477,9 @@ export function renderBoardContent(
   overlays?: OverlayState,
   view: BoardViewOptions = {},
 ): string {
-  const { board } = doc;
   const transparentBodies = view.transparentBodies === true;
+  const copperSide = view.copperSide === true;
+  const board = boardForView(doc.board, copperSide);
   const layers: string[] = [];
 
   // 1. Board base.
@@ -495,79 +527,83 @@ export function renderBoardContent(
   }
   layers.push(`<g data-layer="breaks">${breakParts.join('')}</g>`);
 
-  // 5. Wires with endpoint markers.
-  const wireParts: string[] = [];
-  for (const wire of doc.wires) {
-    const a = holeCenter(board, wire.a);
-    const b = holeCenter(board, wire.b);
-    wireParts.push(
-      `<g data-wire-id="${escapeXml(wire.id)}">` +
-        `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="transparent" stroke-width="0.5" pointer-events="stroke" data-wire-hit="true"/>` +
-        `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.wire}" stroke-width="${WIRE_WIDTH}" stroke-linecap="round"/>` +
-        `<circle cx="${num(a.x)}" cy="${num(a.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
-        `<circle cx="${num(b.x)}" cy="${num(b.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
-        `</g>`,
-    );
-  }
-  layers.push(`<g data-layer="wires">${wireParts.join('')}</g>`);
-
-  // 6. Component bodies (colour override respected), pin-1 marker and label.
-  // In X-ray view the bodies are translucent and their details switch to dark
-  // ink so wires underneath and the labels both remain legible.
-  const bodyParts: string[] = [];
-  const detailFill = transparentBodies ? PALETTE.bodyStroke : PALETTE.bodyDetail;
-  for (const component of doc.components) {
-    const rect = bodyLogicalRect(board, component.body);
-    const fill = component.colour ?? PALETTE.body;
-    const bodyAppearance = transparentBodies
-      ? `fill="${escapeXml(fill)}" fill-opacity="${BODY_XRAY_FILL_OPACITY}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09" stroke-opacity="${BODY_XRAY_STROKE_OPACITY}"`
-      : `fill="${escapeXml(fill)}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09"`;
-    let markup =
-      `<g data-component-id="${escapeXml(component.id)}" data-ref="${escapeXml(component.ref)}">` +
-      `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="${BODY_RADIUS}" ${bodyAppearance}/>`;
-    if (component.kind.type !== 'terminal' && component.pins.length > 0) {
-      const pin1 = holeCenter(board, component.pins[0].hole);
-      const center = canonicalToLogical(
-        board,
-        component.body.strip + component.body.height / 2,
-        component.body.position + component.body.width / 2,
-      );
-      const dx = center.x - pin1.x;
-      const dy = center.y - pin1.y;
-      const length = Math.hypot(dx, dy);
-      if (length > 0.01) {
-        const mx = pin1.x + (dx / length) * 0.34;
-        const my = pin1.y + (dy / length) * 0.34;
-        markup += `<circle cx="${num(mx)}" cy="${num(my)}" r="0.1" fill="${detailFill}" stroke="${PALETTE.bodyStroke}" stroke-width="0.03" data-pin1-marker="true"/>`;
-      }
-    }
-    markup += componentLabel(board, component, rect, detailFill);
-    markup += `</g>`;
-    bodyParts.push(markup);
-  }
-  layers.push(
-    `<g data-layer="bodies"${transparentBodies ? ' data-xray="true"' : ''}>${bodyParts.join('')}</g>`,
-  );
-
-  // 7. Pins (drawn over bodies and holes).
-  const pinParts: string[] = [];
-  for (const component of doc.components) {
-    for (const pin of component.pins) {
-      const c = holeCenter(board, pin.hole);
-      const ref = pinRefOf(component, pin);
-      pinParts.push(
-        `<g data-pin-ref="${escapeXml(ref)}" data-component-id="${escapeXml(component.id)}" data-pin-name="${escapeXml(pin.name)}" data-strip="${pin.hole.strip}" data-position="${pin.hole.position}">` +
-          `<title>${escapeXml(ref)}</title>` +
-          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_RADIUS}" fill="${PALETTE.pin}" stroke="${PALETTE.pinStroke}" stroke-width="0.055"/>` +
-          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_INNER_RADIUS}" fill="${PALETTE.hole}" pointer-events="none"/>` +
+  if (!copperSide) {
+    // 5. Wires with endpoint markers.
+    const wireParts: string[] = [];
+    for (const wire of doc.wires) {
+      const a = holeCenter(board, wire.a);
+      const b = holeCenter(board, wire.b);
+      wireParts.push(
+        `<g data-wire-id="${escapeXml(wire.id)}">` +
+          `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="transparent" stroke-width="0.5" pointer-events="stroke" data-wire-hit="true"/>` +
+          `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.wire}" stroke-width="${WIRE_WIDTH}" stroke-linecap="round"/>` +
+          `<circle cx="${num(a.x)}" cy="${num(a.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
+          `<circle cx="${num(b.x)}" cy="${num(b.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
           `</g>`,
       );
     }
+    layers.push(`<g data-layer="wires">${wireParts.join('')}</g>`);
   }
-  layers.push(`<g data-layer="pins">${pinParts.join('')}</g>`);
+
+  if (!copperSide) {
+    // 6. Component bodies (colour override respected), pin-1 marker and label.
+    // In X-ray view the bodies are translucent and their details switch to dark
+    // ink so wires underneath and the labels both remain legible.
+    const bodyParts: string[] = [];
+    const detailFill = transparentBodies ? PALETTE.bodyStroke : PALETTE.bodyDetail;
+    for (const component of doc.components) {
+      const rect = bodyLogicalRect(board, component.body);
+      const fill = component.colour ?? PALETTE.body;
+      const bodyAppearance = transparentBodies
+        ? `fill="${escapeXml(fill)}" fill-opacity="${BODY_XRAY_FILL_OPACITY}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09" stroke-opacity="${BODY_XRAY_STROKE_OPACITY}"`
+        : `fill="${escapeXml(fill)}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09"`;
+      let markup =
+        `<g data-component-id="${escapeXml(component.id)}" data-ref="${escapeXml(component.ref)}">` +
+        `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="${BODY_RADIUS}" ${bodyAppearance}/>`;
+      if (component.kind.type !== 'terminal' && component.pins.length > 0) {
+        const pin1 = holeCenter(board, component.pins[0].hole);
+        const center = canonicalToLogical(
+          board,
+          component.body.strip + component.body.height / 2,
+          component.body.position + component.body.width / 2,
+        );
+        const dx = center.x - pin1.x;
+        const dy = center.y - pin1.y;
+        const length = Math.hypot(dx, dy);
+        if (length > 0.01) {
+          const mx = pin1.x + (dx / length) * 0.34;
+          const my = pin1.y + (dy / length) * 0.34;
+          markup += `<circle cx="${num(mx)}" cy="${num(my)}" r="0.1" fill="${detailFill}" stroke="${PALETTE.bodyStroke}" stroke-width="0.03" data-pin1-marker="true"/>`;
+        }
+      }
+      markup += componentLabel(board, component, rect, detailFill);
+      markup += `</g>`;
+      bodyParts.push(markup);
+    }
+    layers.push(
+      `<g data-layer="bodies"${transparentBodies ? ' data-xray="true"' : ''}>${bodyParts.join('')}</g>`,
+    );
+
+    // 7. Pins (drawn over bodies and holes).
+    const pinParts: string[] = [];
+    for (const component of doc.components) {
+      for (const pin of component.pins) {
+        const c = holeCenter(board, pin.hole);
+        const ref = pinRefOf(component, pin);
+        pinParts.push(
+          `<g data-pin-ref="${escapeXml(ref)}" data-component-id="${escapeXml(component.id)}" data-pin-name="${escapeXml(pin.name)}" data-strip="${pin.hole.strip}" data-position="${pin.hole.position}">` +
+            `<title>${escapeXml(ref)}</title>` +
+            `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_RADIUS}" fill="${PALETTE.pin}" stroke="${PALETTE.pinStroke}" stroke-width="0.055"/>` +
+            `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_INNER_RADIUS}" fill="${PALETTE.hole}" pointer-events="none"/>` +
+            `</g>`,
+        );
+      }
+    }
+    layers.push(`<g data-layer="pins">${pinParts.join('')}</g>`);
+  }
 
   // 8. Optional overlays (omitted entirely when empty).
-  const overlaysMarkup = renderOverlays(doc, overlays);
+  const overlaysMarkup = renderOverlays(doc, overlays, board, copperSide);
   if (overlaysMarkup) layers.push(overlaysMarkup);
 
   return layers.join('');
@@ -585,6 +621,7 @@ export function renderBoardSvg(doc: VerocadDocument, options: BoardSvgOptions): 
     background +
     renderBoardContent(doc, options.overlays, {
       transparentBodies: options.transparentBodies,
+      copperSide: options.copperSide,
     }) +
     `</svg>`
   );

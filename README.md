@@ -81,8 +81,8 @@ The Nets panel stays visible on the right while you edit the layout.
 Every document edit is undoable. **⌘/Ctrl+Z** undoes, **⇧⌘/Ctrl+Z** or
 **Ctrl+Y** redoes (history holds 100 entries). Press **?** or click **Shortcuts** for the
 in-app help dialog. Other shortcuts: **V** Select, **A** Ad-hoc, **W** Wire, **B** Break,
-**R** Rotate, **X** X-ray view, **Delete/Backspace** delete selection, **Esc** cancel /
-return to Select.
+**R** Rotate, **X** X-ray view, **C** copper-side view, **Delete/Backspace** delete
+selection, **Esc** cancel / return to Select.
 
 ### View
 
@@ -92,6 +92,12 @@ around the pointer (clamped); drag the background (or middle-button drag) to pan
 Click **X-ray** (or press **X**) to toggle transparent component bodies, so wires,
 strips and holes underneath parts on header pins remain visible. X-ray is a screen-only
 view aid: saved files and PNG export keep opaque bodies.
+
+Click **Copper side** (or press **C**) to flip the board over and view it from the copper
+side: the board is mirrored horizontally and only the copper strips, drilled holes and
+breaks are shown (components, wires and pins are hidden). Editing still works through the
+mirrored view, so breaks can be toggled directly from this side. Like X-ray, copper side
+is a screen-only view aid: saved files and PNG export keep the component-side view.
 
 ### Save, load and autosave
 
@@ -130,7 +136,6 @@ orientation and document content only (no selection, hover or warning overlays).
 
 ## Deferred features
 
-- Copper-side (mirrored) view.
 - Between-holes (knife) cuts (the model/solver already support arbitrary cut intervals).
 - Bent wires (L/Z paths).
 - Netlist import from an EDA tool.

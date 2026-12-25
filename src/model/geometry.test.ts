@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Board } from './types';
 import {
   boardExtent,
+  boardForView,
   canonicalToLogical,
   holeAtPoint,
   holeCenter,
@@ -183,6 +184,53 @@ describe('geometry', () => {
         expect(moved.x).toBeCloseTo(targetLogical.x, 10);
         expect(moved.y).toBeCloseTo(targetLogical.y, 10);
       }
+    });
+  });
+
+
+  describe('copper-side mirrored view (flipped)', () => {
+    it('mirrors the drawing horizontally in both orientations', () => {
+      const hFlipped = boardForView(smallH, true);
+      // horizontal: width = 11, x → 10 − x
+      expect(holeCenter(hFlipped, { strip: 0, position: 0 })).toEqual({ x: 10, y: 0 });
+      expect(holeCenter(hFlipped, { strip: 3, position: 2 })).toEqual({ x: 8, y: 3 });
+      const vFlipped = boardForView(smallV, true);
+      // vertical: width = 7, x = strips − 1 − strip then mirrored → x = strip
+      expect(holeCenter(vFlipped, { strip: 0, position: 0 })).toEqual({ x: 0, y: 0 });
+      expect(holeCenter(vFlipped, { strip: 2, position: 5 })).toEqual({ x: 2, y: 5 });
+    });
+
+    it('round-trips flipped coordinates and pointer snapping', () => {
+      for (const board of [smallH, smallV]) {
+        const flipped = boardForView(board, true);
+        for (let strip = 0; strip < board.strips; strip++) {
+          for (let position = 0; position < board.holesPerStrip; position++) {
+            const hole = { strip, position };
+            const center = holeCenter(flipped, hole);
+            expect(logicalToCanonical(flipped, center)).toEqual(hole);
+            expect(holeAtPoint(flipped, center)).toEqual(hole);
+          }
+        }
+      }
+    });
+
+    it('inverts drag deltas on the mirrored axis', () => {
+      expect(logicalDeltaToCanonicalDelta(boardForView(smallH, true), 3, 2)).toEqual({
+        ds: 2,
+        dp: -3,
+      });
+      expect(logicalDeltaToCanonicalDelta(boardForView(smallV, true), 3, 2)).toEqual({
+        ds: 3,
+        dp: 2,
+      });
+    });
+
+    it('restores the unflipped geometry when the view is turned off', () => {
+      expect(boardForView(boardForView(smallH, true), false)).toEqual({
+        ...smallH,
+        flipped: false,
+      });
+      expect(boardForView(smallH, false)).toBe(smallH);
     });
   });
 

@@ -13,12 +13,22 @@ import type { Board, HoleRef } from './types';
  * vertical (90° clockwise rotation of the whole drawing):
  *   (s, p) → (x = strips − 1 − s, y = p), extent
  *   [-0.5, strips − 0.5] × [-0.5, holesPerStrip − 0.5]
+ *
+ * A view-only `flipped` board mirrors the drawing horizontally about the
+ * board's vertical centre (x → width − 1 − x), which is what the copper-side
+ * view uses to show the underside of the board. It is never stored in the
+ * document; `boardForView` builds it for rendering and pointer mapping.
  */
 
 export interface BoardLike {
   strips: number;
   holesPerStrip: number;
   orientation: Board['orientation'];
+  /**
+   * View-only horizontal mirror. Document boards leave this unset; the
+   * copper-side view mirrors rendering and pointer mapping through it.
+   */
+  flipped?: boolean;
 }
 
 export interface Point {
@@ -63,20 +73,38 @@ export function isHoleInBounds(board: BoardLike, hole: HoleRef): boolean {
   );
 }
 
+/** Drawing width of the board (orientation-aware, in hole units). */
+function drawingWidth(board: BoardLike): number {
+  return board.orientation === 'vertical' ? board.strips : board.holesPerStrip;
+}
+
+/** Return the board geometry for a view, mirrored horizontally on the copper side. */
+export function boardForView(board: BoardLike, copperSide = false): BoardLike {
+  if ((board.flipped === true) === copperSide) return board;
+  return { ...board, flipped: copperSide };
+}
+
 /** Canonical → drawing coordinates, in hole units. */
 export function canonicalToLogical(board: BoardLike, strip: number, position: number): Point {
+  let x: number;
   if (board.orientation === 'vertical') {
-    return { x: board.strips - 1 - strip, y: position };
+    x = board.strips - 1 - strip;
+  } else {
+    x = position;
   }
-  return { x: position, y: strip };
+  if (board.flipped) x = drawingWidth(board) - 1 - x;
+  const y = board.orientation === 'vertical' ? position : strip;
+  return { x, y };
 }
 
 /** Inverse of canonicalToLogical: drawing coordinates → canonical coordinates. */
 export function logicalToCanonical(board: BoardLike, point: Point): CanonicalPoint {
+  let x = point.x;
+  if (board.flipped) x = drawingWidth(board) - 1 - x;
   if (board.orientation === 'vertical') {
-    return { strip: board.strips - 1 - point.x, position: point.y };
+    return { strip: board.strips - 1 - x, position: point.y };
   }
-  return { strip: point.y, position: point.x };
+  return { strip: point.y, position: x };
 }
 
 /**
@@ -89,9 +117,13 @@ export function logicalDeltaToCanonicalDelta(
   dy: number,
 ): { ds: number; dp: number } {
   if (board.orientation === 'vertical') {
-    return { ds: dx === 0 ? 0 : -dx, dp: dy === 0 ? 0 : dy };
+    const ds = dx === 0 ? 0 : -dx;
+    const dp = dy === 0 ? 0 : dy;
+    return board.flipped ? { ds: ds === 0 ? 0 : -ds, dp } : { ds, dp };
   }
-  return { ds: dy === 0 ? 0 : dy, dp: dx === 0 ? 0 : dx };
+  const ds = dy === 0 ? 0 : dy;
+  const dp = dx === 0 ? 0 : dx;
+  return board.flipped ? { ds, dp: dp === 0 ? 0 : -dp } : { ds, dp };
 }
 
 /** Drawing coordinates of a hole's centre, in hole units. */

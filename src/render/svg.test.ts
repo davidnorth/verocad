@@ -182,6 +182,96 @@ describe('SVG board renderer', () => {
     expect(svg).toContain('fill-opacity="0.18"');
   });
 
+
+  it('renders the copper-side view mirrored with only board, strips, holes and breaks', () => {
+    const doc = makeDoc({
+      board: { strips: 2, holesPerStrip: 4, orientation: 'horizontal' },
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 0, position: 1 }, b: { strip: 1, position: 1 } }],
+      cuts: [{ id: 'k1', strip: 0, centre: 2, extent: 0.5 }],
+    });
+    const content = renderBoardContent(doc, undefined, { copperSide: true });
+    for (const name of ['board', 'strips', 'holes', 'breaks']) {
+      expect(content).toContain(`data-layer="${name}"`);
+    }
+    for (const name of ['wires', 'bodies', 'pins']) {
+      expect(content).not.toContain(`data-layer="${name}"`);
+    }
+    // Break at position 2 on a 4-hole board mirrors to x = 3 − 2 = 1.
+    const breaks = layerSlice(content, 'breaks');
+    expect(breaks).toContain('<circle cx="1" cy="0" r="0.5"');
+    expect(countOccurrences(layerSlice(content, 'strips'), '<rect')).toBe(3);
+    expect(layerSlice(content, 'strips')).toContain(
+      'data-segment-start="-0.5" data-segment-end="1.5"',
+    );
+    expect(layerSlice(content, 'holes')).toContain('cx="3" cy="0"');
+    expect(countOccurrences(layerSlice(content, 'holes'), '<circle')).toBe(8);
+
+    const vertical = {
+      ...doc,
+      board: { strips: 2, holesPerStrip: 4, orientation: 'vertical' as const },
+    };
+    const verticalContent = renderBoardContent(vertical, undefined, { copperSide: true });
+    // Vertical rotation maps cut on strip 0 to x = 1, then mirroring gives x = 0.
+    expect(layerSlice(verticalContent, 'breaks')).toContain('<circle cx="0" cy="2" r="0.5"');
+  });
+
+  it('hides component/wire overlays in copper-side view but keeps break feedback', () => {
+    const doc = makeDoc({
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 1, position: 1 }, b: { strip: 2, position: 3 } }],
+      cuts: [{ id: 'k1', strip: 0, centre: 1, extent: 0.5 }],
+    });
+    const content = renderBoardContent(
+      doc,
+      {
+        highlightHoles: new Set(['0,1']),
+        highlightPins: new Set(['R1.1']),
+        highlightWires: new Set(['w1']),
+        shortWires: new Set(['w1']),
+        warningPins: new Set(['R1.1']),
+        ghost: { component, valid: true },
+        wirePreview: { a: { strip: 0, position: 1 }, b: { strip: 2, position: 1 }, valid: true },
+        breakPreview: [{ strip: 0, position: 1 }],
+        selected: { kind: 'component', id: 'c1' },
+      },
+      { copperSide: true },
+    );
+    const overlays = content.slice(content.indexOf('data-layer="overlays"'));
+    expect(overlays).toContain('data-highlight-hole="0,1"');
+    expect(overlays).toContain('data-break-preview-layer="true"');
+    expect(overlays).not.toContain('data-highlight-pin');
+    expect(overlays).not.toContain('data-highlight-wire');
+    expect(overlays).not.toContain('data-short-wire');
+    expect(overlays).not.toContain('data-warning-pin');
+    expect(overlays).not.toContain('data-ghost');
+    expect(overlays).not.toContain('data-wire-preview');
+    expect(overlays).not.toContain('data-selected-component');
+
+    const cutSelected = renderBoardContent(
+      doc,
+      { selected: { kind: 'cut', id: 'k1' } },
+      { copperSide: true },
+    );
+    expect(cutSelected).toContain('data-selected-cut="k1"');
+  });
+
+  it('keeps export on the component side with full layers', () => {
+    const doc = makeDoc({
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 0, position: 1 }, b: { strip: 2, position: 3 } }],
+      cuts: [{ id: 'k1', strip: 0, centre: 1, extent: 0.5 }],
+    });
+    const svg = renderBoardSvg(doc, {
+      viewBox: { x: -1, y: -1, width: 6, height: 4 },
+      width: 600,
+      height: 400,
+    });
+    for (const name of ['board', 'strips', 'holes', 'breaks', 'wires', 'bodies', 'pins']) {
+      expect(svg).toContain(`data-layer="${name}"`);
+    }
+  });
+
   it('squeezes very long component labels so they stay inside the body', () => {
     const longRef = `U${'X'.repeat(120)}`;
     const doc = makeDoc({ components: [{ ...component, ref: longRef }] });

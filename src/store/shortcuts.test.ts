@@ -45,6 +45,21 @@ describe('shortcut mapping', () => {
     ).toBeNull();
   });
 
+  it('maps C to the copper-side view toggle in every tool mode', () => {
+    expect(resolveShortcut({ key: 'c' }, context())).toEqual({
+      type: 'toggle-copper-side',
+    });
+    expect(resolveShortcut({ key: 'C' }, context('wire'))).toEqual({
+      type: 'toggle-copper-side',
+    });
+    expect(resolveShortcut({ key: 'c' }, assign)).toEqual({
+      type: 'toggle-copper-side',
+    });
+    expect(
+      resolveShortcut({ key: 'c' }, { editing: true, tool: 'select' }),
+    ).toBeNull();
+  });
+
   it('maps R rotate, Delete/Backspace delete and Escape cancel', () => {
     expect(resolveShortcut({ key: 'r' }, context())).toEqual({ type: 'rotate' });
     expect(resolveShortcut({ key: 'R' }, context())).toEqual({ type: 'rotate' });

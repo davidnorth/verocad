@@ -28,7 +28,7 @@ Single static web app, no backend.
 | Wires | Straight jumpers only in v1, perpendicular to strips. Connect only at their two endpoint holes. |
 | Breaks | v1: cut centred **at a hole** (spot-face cutter), isolating that hole and splitting the strip; visible gap in the copper. Model is positional so future cut types (e.g. between holes) need no solver change. Multiple per strip. Drag-a-column cutter kept. |
 | Orientation | Toggling horizontal ↔ vertical rotates the whole design 90°. |
-| Views | Component-side only in v1. Copper-side mirrored view deferred. |
+| Views | Component-side, plus screen-only X-ray and mirrored copper-side (copper + breaks only) view modes. |
 | Saving | JSON save/load + browser autosave. PNG export at true scale. |
 | Tech | TypeScript + Vite + SVG rendering + plain TS with a small store + Vitest. |
 
@@ -176,7 +176,6 @@ and warnings so status stays visible while editing the layout.
 - Solver unit tests.
 
 ### Deferred
-- Copper-side (mirrored) view.
 - Between-holes (knife) cuts.
 - Bent wires (L/Z paths).
 - Netlist import from an EDA tool.
