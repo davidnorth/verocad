@@ -25,6 +25,8 @@ const WIRE_ENDPOINT_RADIUS = 0.2;
 const PIN_RADIUS = 0.28;
 const PIN_INNER_RADIUS = 0.1;
 const BODY_RADIUS = 0.26;
+const BODY_XRAY_FILL_OPACITY = 0.18;
+const BODY_XRAY_STROKE_OPACITY = 0.75;
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 
 export interface SelectionRef {
@@ -92,7 +94,16 @@ export interface OverlayState {
   breakRemovePreview?: readonly HoleRef[] | null;
 }
 
-export interface BoardSvgOptions {
+/** Screen-only view options for the board renderer. */
+export interface BoardViewOptions {
+  /**
+   * X-ray view: draw component bodies translucent so wires, strips and holes
+   * underneath stay visible. Off by default for printing/export.
+   */
+  transparentBodies?: boolean;
+}
+
+export interface BoardSvgOptions extends BoardViewOptions {
   viewBox: ViewBox;
   /** Output pixel width / height of the SVG element. */
   width: number;
@@ -210,9 +221,14 @@ function labelMarkup(
   return `<text x="${num(layout.center.x)}" y="${num(layout.center.y)}" fill="${escapeXml(fill)}" font-family="${FONT_FAMILY}" font-size="${num(layout.fontSize)}" font-weight="600" text-anchor="middle" dominant-baseline="central"${transform}${squeeze} ${dataAttribute}>${escapeXml(component.ref)}</text>`;
 }
 
-function componentLabel(board: BoardLike, component: Component, rect: Rect): string {
+function componentLabel(
+  board: BoardLike,
+  component: Component,
+  rect: Rect,
+  fill: string = PALETTE.bodyDetail,
+): string {
   if (component.kind.type === 'terminal') return '';
-  return labelMarkup(board, component, rect, PALETTE.bodyDetail, 'data-body-label="true"');
+  return labelMarkup(board, component, rect, fill, 'data-body-label="true"');
 }
 
 function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined): string {
@@ -425,8 +441,13 @@ export function renderOverlayLayer(
  * Inner SVG markup for the board (all layers, no outer <svg> element).
  * Used directly inside the live canvas <svg>.
  */
-export function renderBoardContent(doc: VerocadDocument, overlays?: OverlayState): string {
+export function renderBoardContent(
+  doc: VerocadDocument,
+  overlays?: OverlayState,
+  view: BoardViewOptions = {},
+): string {
   const { board } = doc;
+  const transparentBodies = view.transparentBodies === true;
   const layers: string[] = [];
 
   // 1. Board base.
@@ -491,13 +512,19 @@ export function renderBoardContent(doc: VerocadDocument, overlays?: OverlayState
   layers.push(`<g data-layer="wires">${wireParts.join('')}</g>`);
 
   // 6. Component bodies (colour override respected), pin-1 marker and label.
+  // In X-ray view the bodies are translucent and their details switch to dark
+  // ink so wires underneath and the labels both remain legible.
   const bodyParts: string[] = [];
+  const detailFill = transparentBodies ? PALETTE.bodyStroke : PALETTE.bodyDetail;
   for (const component of doc.components) {
     const rect = bodyLogicalRect(board, component.body);
     const fill = component.colour ?? PALETTE.body;
+    const bodyAppearance = transparentBodies
+      ? `fill="${escapeXml(fill)}" fill-opacity="${BODY_XRAY_FILL_OPACITY}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09" stroke-opacity="${BODY_XRAY_STROKE_OPACITY}"`
+      : `fill="${escapeXml(fill)}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09"`;
     let markup =
       `<g data-component-id="${escapeXml(component.id)}" data-ref="${escapeXml(component.ref)}">` +
-      `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="${BODY_RADIUS}" fill="${escapeXml(fill)}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09"/>`;
+      `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="${BODY_RADIUS}" ${bodyAppearance}/>`;
     if (component.kind.type !== 'terminal' && component.pins.length > 0) {
       const pin1 = holeCenter(board, component.pins[0].hole);
       const center = canonicalToLogical(
@@ -511,14 +538,16 @@ export function renderBoardContent(doc: VerocadDocument, overlays?: OverlayState
       if (length > 0.01) {
         const mx = pin1.x + (dx / length) * 0.34;
         const my = pin1.y + (dy / length) * 0.34;
-        markup += `<circle cx="${num(mx)}" cy="${num(my)}" r="0.1" fill="${PALETTE.bodyDetail}" stroke="${PALETTE.bodyStroke}" stroke-width="0.03" data-pin1-marker="true"/>`;
+        markup += `<circle cx="${num(mx)}" cy="${num(my)}" r="0.1" fill="${detailFill}" stroke="${PALETTE.bodyStroke}" stroke-width="0.03" data-pin1-marker="true"/>`;
       }
     }
-    markup += componentLabel(board, component, rect);
+    markup += componentLabel(board, component, rect, detailFill);
     markup += `</g>`;
     bodyParts.push(markup);
   }
-  layers.push(`<g data-layer="bodies">${bodyParts.join('')}</g>`);
+  layers.push(
+    `<g data-layer="bodies"${transparentBodies ? ' data-xray="true"' : ''}>${bodyParts.join('')}</g>`,
+  );
 
   // 7. Pins (drawn over bodies and holes).
   const pinParts: string[] = [];
@@ -554,7 +583,9 @@ export function renderBoardSvg(doc: VerocadDocument, options: BoardSvgOptions): 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBoxAttr}" width="${num(width)}" height="${num(height)}">` +
     background +
-    renderBoardContent(doc, options.overlays) +
+    renderBoardContent(doc, options.overlays, {
+      transparentBodies: options.transparentBodies,
+    }) +
     `</svg>`
   );
 }

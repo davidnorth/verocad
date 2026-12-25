@@ -110,6 +110,9 @@ describe('true-scale PNG export helpers', () => {
     expect(svg).not.toContain('data-warning');
     expect(svg).not.toContain('data-wire-preview');
     expect(svg).not.toContain('data-break-preview');
+    // Export always uses opaque bodies, even when the screen is in X-ray view.
+    expect(svg).not.toContain('data-xray');
+    expect(svg).not.toContain('fill-opacity="0.18"');
     for (const layer of ['board', 'strips', 'holes', 'breaks', 'wires', 'bodies', 'pins']) {
       expect(svg).toContain(`data-layer="${layer}"`);
     }

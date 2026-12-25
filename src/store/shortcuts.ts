@@ -12,6 +12,7 @@ import type { Tool } from './store';
  *   Escape is handled (it blurs the field); every other shortcut is ignored.
  * - Undo/redo and `?` help work everywhere; Escape cancels/returns to Select.
  * - Tool shortcuts: V Select, A Ad-hoc, W Wire, B Break.
+ * - View: X toggles X-ray (transparent component bodies).
  * - Layout actions: R rotate, Delete/Backspace delete selection; in the
  *   ad-hoc tool Enter finishes and Backspace removes the last draft pin.
  * - While the net pin-assignment tool is active, tool letters switch back to a
@@ -41,6 +42,7 @@ export type ShortcutCommand =
   | { type: 'rotate' }
   | { type: 'delete' }
   | { type: 'help' }
+  | { type: 'toggle-xray' }
   | { type: 'tool'; tool: Tool };
 
 /** Resolve a key press into an app command, or null when unhandled. */
@@ -65,6 +67,7 @@ export function resolveShortcut(
 
   if (input.key === 'Escape') return { type: 'cancel' };
   if (input.key === '?') return { type: 'help' };
+  if (key === 'x') return { type: 'toggle-xray' };
 
   if (context.tool === 'assign') {
     if (key === 'v') return { type: 'tool', tool: 'select' };

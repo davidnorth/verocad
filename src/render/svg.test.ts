@@ -148,6 +148,40 @@ describe('SVG board renderer', () => {
     expect(colouredBodies).not.toContain(`fill="${PALETTE.body}"`);
   });
 
+  it('renders translucent X-ray bodies so wires underneath stay visible', () => {
+    const doc = makeDoc({
+      components: [component, { ...component, id: 'c2', ref: 'R2', colour: '#123456' }],
+      wires: [{ id: 'w1', a: { strip: 0, position: 1 }, b: { strip: 2, position: 1 } }],
+    });
+    const solid = layerSlice(renderBoardContent(doc), 'bodies');
+    expect(solid).not.toContain('fill-opacity');
+    expect(solid).not.toContain('stroke-opacity');
+    expect(solid).not.toContain('data-xray="true"');
+    expect(solid).toContain(`fill="${PALETTE.bodyDetail}"`);
+
+    const xrayContent = renderBoardContent(doc, undefined, { transparentBodies: true });
+    const xray = layerSlice(xrayContent, 'bodies');
+    expect(xray).toContain('data-xray="true"');
+    expect(xray).toContain(`fill="${PALETTE.body}" fill-opacity="0.18"`);
+    expect(xray).toContain(`fill="#123456" fill-opacity="0.18"`);
+    expect(xray).toContain('stroke-opacity="0.75"');
+    // Labels and pin-1 markers switch to dark ink on the light see-through body.
+    expect(xray).toContain(`fill="${PALETTE.bodyStroke}"`);
+    expect(xray).not.toContain(`fill="${PALETTE.bodyDetail}"`);
+    // Wires are drawn beneath the translucent bodies.
+    expect(xrayContent.indexOf('data-layer="wires"')).toBeLessThan(
+      xrayContent.indexOf('data-layer="bodies"'),
+    );
+
+    const svg = renderBoardSvg(doc, {
+      viewBox: { x: -1, y: -1, width: 6, height: 4 },
+      width: 600,
+      height: 400,
+      transparentBodies: true,
+    });
+    expect(svg).toContain('fill-opacity="0.18"');
+  });
+
   it('squeezes very long component labels so they stay inside the body', () => {
     const longRef = `U${'X'.repeat(120)}`;
     const doc = makeDoc({ components: [{ ...component, ref: longRef }] });

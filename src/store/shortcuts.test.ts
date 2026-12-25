@@ -36,6 +36,15 @@ describe('shortcut mapping', () => {
     });
   });
 
+  it('maps X to the X-ray view toggle in every tool mode', () => {
+    expect(resolveShortcut({ key: 'x' }, context())).toEqual({ type: 'toggle-xray' });
+    expect(resolveShortcut({ key: 'X' }, context('wire'))).toEqual({ type: 'toggle-xray' });
+    expect(resolveShortcut({ key: 'x' }, assign)).toEqual({ type: 'toggle-xray' });
+    expect(
+      resolveShortcut({ key: 'x' }, { editing: true, tool: 'select' }),
+    ).toBeNull();
+  });
+
   it('maps R rotate, Delete/Backspace delete and Escape cancel', () => {
     expect(resolveShortcut({ key: 'r' }, context())).toEqual({ type: 'rotate' });
     expect(resolveShortcut({ key: 'R' }, context())).toEqual({ type: 'rotate' });

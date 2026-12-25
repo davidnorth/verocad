@@ -70,6 +70,8 @@ export interface UIState {
   hoverWarningKey: string | null;
   /** Warning key clicked/pinned in a sidebar warnings list, if any. */
   pinnedWarningKey: string | null;
+  /** Screen-only X-ray view: component bodies drawn transparent. */
+  bodiesTransparent: boolean;
   /** Most recent user-facing status / error message, if any. */
   message: string | null;
 }
@@ -125,6 +127,7 @@ export function createInitialUI(): UIState {
     hoverPinRef: null,
     hoverWarningKey: null,
     pinnedWarningKey: null,
+    bodiesTransparent: false,
     message: null,
   };
 }

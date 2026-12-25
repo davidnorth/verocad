@@ -136,6 +136,7 @@ function shellMarkup(): string {
         <button type="button" class="btn" id="undo-button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
         <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
         <button type="button" class="btn" id="orientation-toggle" title="Toggle orientation (rotate the whole design 90°)">Orientation: Horizontal</button>
+        <button type="button" class="btn" id="xray-toggle" title="Toggle X-ray view: make component bodies transparent to see wires underneath (X)" aria-pressed="false">X-ray: Off</button>
         <button type="button" class="btn" id="fit-button" title="Zoom to fit the whole board">Fit</button>
         <button type="button" class="btn" id="help-button" title="Keyboard shortcuts and controls (?)" aria-label="Keyboard shortcuts and controls" aria-keyshortcuts="?">Shortcuts</button>
       </header>
@@ -200,6 +201,7 @@ function shellMarkup(): string {
               <div><dt><kbd>Esc</kbd></dt><dd>Cancel a gesture or return to Select</dd></div>
               <div><dt><kbd>?</kbd></dt><dd>Open this shortcut help</dd></div>
               <div><dt>Wheel / drag background</dt><dd>Zoom around the pointer / pan the board</dd></div>
+              <div><dt><kbd>X</kbd></dt><dd>Toggle X-ray view: transparent component bodies reveal wires underneath</dd></div>
             </dl>
           </section>
           <section class="help-section">
@@ -310,6 +312,7 @@ export function createApp(
   const netsSidebar = query<HTMLElement>(root, '#nets-sidebar');
   const boardSummary = query<HTMLElement>(root, '#board-summary');
   const orientationButton = query<HTMLButtonElement>(root, '#orientation-toggle');
+  const xrayButton = query<HTMLButtonElement>(root, '#xray-toggle');
   const fitButton = query<HTMLButtonElement>(root, '#fit-button');
   const newButton = query<HTMLButtonElement>(root, '#new-button');
   const openButton = query<HTMLButtonElement>(root, '#open-button');
@@ -983,6 +986,7 @@ export function createApp(
 
   // Render bookkeeping so pan/zoom do not rebuild the SVG content or sidebar.
   let renderedDoc: VerocadDocument | null = null;
+  let renderedBodiesTransparent: boolean | null = null;
   let renderedOverlayKey: string | null = null;
   let renderedLayoutKey: string | null = null;
   let renderedLayoutDoc: VerocadDocument | null = null;
@@ -990,9 +994,16 @@ export function createApp(
   let renderedMessage: string | null | undefined = undefined;
   let renderedToolClass = '';
 
+  function syncXrayButton(transparent: boolean): void {
+    xrayButton.textContent = transparent ? 'X-ray: On' : 'X-ray: Off';
+    xrayButton.setAttribute('aria-pressed', transparent ? 'true' : 'false');
+    xrayButton.classList.toggle('is-active', transparent);
+  }
+
   function render(state: AppState): void {
     const { doc, ui, history } = state;
     const docChanged = renderedDoc !== doc;
+    const viewChanged = renderedBodiesTransparent !== ui.bodiesTransparent;
 
     if (docChanged) {
       renderedDoc = doc;
@@ -1009,16 +1020,22 @@ export function createApp(
         `Stripboard, ${doc.board.strips} strips by ${doc.board.holesPerStrip} holes, ${label.toLowerCase()} orientation`,
       );
     }
+    if (viewChanged) {
+      renderedBodiesTransparent = ui.bodiesTransparent;
+      syncXrayButton(ui.bodiesTransparent);
+    }
 
     const check = checkResultFor(doc);
     const overlays = buildOverlays(state, check);
     const overlayKey = overlaySignature(ui);
-    if (docChanged) {
+    if (docChanged || viewChanged) {
       renderedOverlayKey = overlayKey;
-      // Base layers are rebuilt only when the document changes; hover and drag
-      // previews update the trailing live overlays group on their own.
+      // Base layers are rebuilt only when the document or view mode changes;
+      // hover and drag previews update the trailing live overlays group on their own.
       svg.innerHTML =
-        `<g data-live-base="true">${renderBoardContent(doc)}</g>` +
+        `<g data-live-base="true">${renderBoardContent(doc, undefined, {
+          transparentBodies: ui.bodiesTransparent,
+        })}</g>` +
         `<g data-live-overlays="true" pointer-events="none">${renderOverlayLayer(doc, overlays)}</g>`;
     } else if (renderedOverlayKey !== overlayKey) {
       renderedOverlayKey = overlayKey;
@@ -1708,6 +1725,12 @@ export function createApp(
       drag: null,
       breakDrag: null,
     });
+  });
+
+  // X-ray view toggle: transparent component bodies reveal wires underneath.
+  xrayButton.addEventListener('click', () => {
+    const { ui } = store.getState();
+    store.updateUI({ bodiesTransparent: !ui.bodiesTransparent, message: null });
   });
 
   // Fit button.
@@ -2494,6 +2517,12 @@ export function createApp(
       case 'help':
         event.preventDefault();
         openHelpDialog();
+        return;
+      case 'toggle-xray':
+        store.updateUI({
+          bodiesTransparent: !store.getState().ui.bodiesTransparent,
+          message: null,
+        });
         return;
       case 'tool':
         activateTool(command.tool);

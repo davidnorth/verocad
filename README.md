@@ -81,12 +81,17 @@ The Nets panel stays visible on the right while you edit the layout.
 Every document edit is undoable. **⌘/Ctrl+Z** undoes, **⇧⌘/Ctrl+Z** or
 **Ctrl+Y** redoes (history holds 100 entries). Press **?** or click **Shortcuts** for the
 in-app help dialog. Other shortcuts: **V** Select, **A** Ad-hoc, **W** Wire, **B** Break,
-**R** Rotate, **Delete/Backspace** delete selection, **Esc** cancel / return to Select.
+**R** Rotate, **X** X-ray view, **Delete/Backspace** delete selection, **Esc** cancel /
+return to Select.
 
 ### View
 
 The board zooms to fit on open, on window resize and via **Fit**. Scroll/wheel zooms
 around the pointer (clamped); drag the background (or middle-button drag) to pan.
+
+Click **X-ray** (or press **X**) to toggle transparent component bodies, so wires,
+strips and holes underneath parts on header pins remain visible. X-ray is a screen-only
+view aid: saved files and PNG export keep opaque bodies.
 
 ### Save, load and autosave
 

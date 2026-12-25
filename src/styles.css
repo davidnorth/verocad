@@ -135,6 +135,17 @@ input {
   background: #e2e8f0;
 }
 
+.btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.btn.is-active:hover {
+  background: #c8e8e3;
+  border-color: var(--accent);
+}
+
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
