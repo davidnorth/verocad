@@ -34,7 +34,7 @@ describe('true-scale PNG export helpers', () => {
   it('computes export dimensions with 0.5-hole margin on each side', () => {
     const doc = boardDoc(20, 30);
     const dims = exportDimensions(doc.board, 300);
-    expect(dims.viewBox).toEqual({ x: -0.5, y: -0.5, width: 31, height: 21 });
+    expect(dims.viewBox).toEqual({ x: -1, y: -1, width: 31, height: 21 });
     expect(dims.widthInHoles).toBe(30);
     expect(dims.heightInHoles).toBe(20);
     expect(dims.width).toBe(31 * 30);
@@ -54,8 +54,8 @@ describe('true-scale PNG export helpers', () => {
     const horizontal = boardDoc(20, 30, 'horizontal');
     const vertical = boardDoc(20, 30, 'vertical');
     expect(exportViewBox(vertical.board)).toEqual({
-      x: -0.5,
-      y: -0.5,
+      x: -1,
+      y: -1,
       width: 21,
       height: 31,
     });
@@ -115,9 +115,19 @@ describe('true-scale PNG export helpers', () => {
     }
   });
 
+  it('centres the board with equal 0.5-hole margins on all sides', () => {
+    const doc = boardDoc(3, 4);
+    const view = exportViewBox(doc.board);
+    const board = { minX: -0.5, minY: -0.5, maxX: 3.5, maxY: 2.5 };
+    expect(board.minX - view.x).toBe(0.5);
+    expect(view.x + view.width - board.maxX).toBe(0.5);
+    expect(board.minY - view.y).toBe(0.5);
+    expect(view.y + view.height - board.maxY).toBe(0.5);
+  });
+
   it('draws an opaque white background first', () => {
     const svg = buildExportSvg(boardDoc(3, 4), 300);
-    const background = `<rect x="-0.5" y="-0.5" width="5" height="4" fill="${EXPORT_BACKGROUND}"/>`;
+    const background = `<rect x="-1" y="-1" width="5" height="4" fill="${EXPORT_BACKGROUND}"/>`;
     expect(svg).toContain(background);
     expect(svg.indexOf(background)).toBeLessThan(svg.indexOf('data-layer="board"'));
   });
@@ -135,6 +145,6 @@ describe('true-scale PNG export helpers', () => {
     expect(hDims.width).not.toBe(vDims.width);
     expect(hSvg).toContain(`width="${hDims.width}" height="${hDims.height}"`);
     expect(vSvg).toContain(`width="${vDims.width}" height="${vDims.height}"`);
-    expect(vSvg).toContain(`viewBox="-0.5 -0.5 ${vDims.viewBox.width} ${vDims.viewBox.height}"`);
+    expect(vSvg).toContain(`viewBox="-1 -1 ${vDims.viewBox.width} ${vDims.viewBox.height}"`);
   });
 });

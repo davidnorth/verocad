@@ -50,9 +50,11 @@ export function pxPerHole(dpi: number): number {
  */
 export function exportViewBox(board: Board): ViewBox {
   const extent = boardExtent(board);
+  // The board outline spans extent.minX..extent.maxX; add a 0.5-hole margin on
+  // every side by expanding the viewBox by 0.5 hole units in each direction.
   return {
-    x: extent.minX,
-    y: extent.minY,
+    x: extent.minX - 0.5,
+    y: extent.minY - 0.5,
     width: extent.width + 1,
     height: extent.height + 1,
   };
