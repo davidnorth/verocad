@@ -33,7 +33,7 @@ Todo list — tick a phase only when its tests pass, its manual check is done an
 ready to commit. The next phase is the first unchecked item.
 
 - [x] **Phase 0 — Plan and phase breakdown** · `docs: add v1 plan and phased delivery breakdown`
-- [ ] **Phase 1 — Foundation: scaffold, data model, solver** · `feat: scaffold project with data model and connectivity solver`
+- [x] **Phase 1 — Foundation: scaffold, data model, solver** · `feat: scaffold project with data model and connectivity solver`
 - [ ] **Phase 2 — Board view: SVG, viewport, orientation, board size** · `feat: render board in SVG with zoom-to-fit, pan/zoom and orientation toggle`
 - [ ] **Phase 3 — Layout core: components, selection, undo/redo** · `feat: add component placement, selection, editing and undo/redo`
 - [ ] **Phase 4 — Layout tools: ad-hoc parts and wires** · `feat: add ad-hoc component and wire layout tools`
