@@ -9,11 +9,14 @@ import {
   boardExtent,
   holeAtPoint,
   logicalDeltaToCanonicalDelta,
+  logicalToCanonical,
+  sameHole,
   type Point,
 } from '../model/geometry';
 import { resizeBoard, withOrientation } from '../model/board';
 import {
   autoRef,
+  buildAdhocComponent,
   buildComponent,
   componentPinsInBounds,
   describeKind,
@@ -33,7 +36,9 @@ import {
   renamePin,
   rotateComponent,
   setComponentColour,
+  type EditResult,
 } from '../model/components';
+import { deleteWire, validateWireEndpoints } from '../model/wires';
 import {
   createStore,
   type AppState,
@@ -44,10 +49,17 @@ import {
   type UIState,
 } from '../store/store';
 import {
+  addAdhocDraftHole,
+  finishAdhocDraft as finalizeAdhocDraft,
+  removeLastAdhocDraftHole,
+  resolveWireClick,
+} from '../store/toolActions';
+import {
   renderBoardContent,
   renderOverlayLayer,
   type GhostPreview,
   type OverlayState,
+  type WirePreviewState,
 } from '../render/svg';
 import { PALETTE } from '../render/palette';
 import {
@@ -258,12 +270,64 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
           ${toolButton(ui, 'to92', 'TO-92', 'Place a 3-pin TO-92 transistor')}
           ${toolButton(ui, 'terminal', 'Terminal', 'Place a single-pin terminal')}
         </div>
-        <p class="panel-hint">Pick a template, then click a hole to place pin 1. The tool stays active until Esc or Select.</p>
+        <div class="tool-row tool-row-pair">
+          ${toolButton(ui, 'adhoc', 'Ad-hoc', 'Click holes in pin order to build a custom part; Enter or Finish places it, Backspace removes the last pin, Esc cancels')}
+          ${toolButton(ui, 'wire', 'Wire', 'Click a start hole then an end hole in the same position to draw a jumper wire; Esc cancels')}
+        </div>
+        ${toolDraftMarkup(ui)}
+        <p class="panel-hint">Pick a tool, then click holes on the board. The tool stays active until Esc or Select.</p>
       </section>
     `;
   }
 
+  function toolDraftMarkup(ui: UIState): string {
+    if (ui.tool === 'adhoc') {
+      const count = ui.adhocDraft.length;
+      const pinLabel = `${count} pin${count === 1 ? '' : 's'}`;
+      return `
+        <div class="tool-draft" data-adhoc-draft="${count}">
+          <div class="tool-draft-row">
+            <span class="tool-draft-count">${pinLabel} clicked</span>
+            <button type="button" class="btn btn-small btn-primary" data-action="finish-adhoc"${count === 0 ? ' disabled' : ''} title="Place the ad-hoc part (Enter)">Finish (Enter)</button>
+          </div>
+          <p class="panel-hint">Click holes in pin order; the body auto-fits. Double-click or Enter finishes (at least 1 pin), Backspace removes the last pin, Esc cancels.</p>
+        </div>
+      `;
+    }
+    if (ui.tool === 'wire') {
+      const start = ui.wireStart;
+      const status = start
+        ? `Start: strip ${start.strip}, position ${start.position} — click an end hole on another strip in the same position.`
+        : 'Click a starting hole, then an end hole on another strip in the same position (perpendicular to the strips).';
+      return `
+        <div class="tool-draft" data-wire-draft="${start ? 'started' : 'idle'}">
+          <p class="panel-hint">${escapeHtml(status)} Esc cancels.</p>
+        </div>
+      `;
+    }
+    return '';
+  }
+
   function selectionPanelMarkup(doc: VerocadDocument, selection: Selection | null): string {
+    if (selection?.kind === 'wire') {
+      const wire = doc.wires.find((item) => item.id === selection.id);
+      if (wire) {
+        return `
+          <section class="panel">
+            <h2 class="panel-title">Selection</h2>
+            <div class="selection-summary">
+              <span class="colour-swatch" style="background:${escapeHtml(PALETTE.wire)}" aria-hidden="true"></span>
+              <strong>Wire</strong>
+              <span class="component-kind">strip ${wire.a.strip}, pos ${wire.a.position} ↔ strip ${wire.b.strip}, pos ${wire.b.position}</span>
+            </div>
+            <div class="selection-actions">
+              <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete wire (Delete)">Delete</button>
+            </div>
+            <p class="panel-hint">A wire connects only its two endpoint holes; strips it crosses in between are not connected. Delete removes it; Esc returns to Select.</p>
+          </section>
+        `;
+      }
+    }
     const component =
       selection?.kind === 'component'
         ? doc.components.find((item) => item.id === selection.id) ?? null
@@ -272,7 +336,7 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       return `
         <section class="panel">
           <h2 class="panel-title">Selection</h2>
-          <p class="panel-copy">Click a component on the board or in the list to select it.</p>
+          <p class="panel-copy">Click a component, wire or break on the board or in the list to select it.</p>
           <p class="panel-hint">Drag a component to move it in whole-hole steps; R rotates, Delete deletes. Esc cancels or returns to Select.</p>
         </section>
       `;
@@ -379,6 +443,19 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       const preview = translateComponent(component, ui.drag.offset.ds, ui.drag.offset.dp);
       return { component: preview, valid: componentPinsInBounds(doc.board, preview) };
     }
+    if (ui.tool === 'adhoc') {
+      // Live preview: pins clicked so far plus the hole under the pointer as
+      // the tentative next pin; the body auto-fits just like the real part.
+      const holes: HoleRef[] = [...ui.adhocDraft];
+      if (ui.hover) holes.push(ui.hover.hole);
+      if (holes.length === 0) return null;
+      const preview = buildAdhocComponent(
+        holes,
+        autoRef(doc, { type: 'adhoc' }),
+        'ghost',
+      );
+      return { component: preview, valid: componentPinsInBounds(doc.board, preview) };
+    }
     if (ui.toolKind && ui.hover) {
       const preview = buildComponent(
         ui.toolKind,
@@ -391,10 +468,25 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     return null;
   }
 
+  function computeWirePreview(state: AppState): WirePreviewState | null {
+    const { doc, ui } = state;
+    if (ui.mode !== 'layout' || ui.tool !== 'wire' || !ui.wireStart) return null;
+    const a = ui.wireStart;
+    if (ui.hover) {
+      const b = ui.hover.hole;
+      return { a, b, valid: validateWireEndpoints(doc, a, b) === null };
+    }
+    if (ui.pointer) {
+      return { a, b: logicalToCanonical(doc.board, ui.pointer), valid: false };
+    }
+    return null;
+  }
+
   function buildOverlays(state: AppState): OverlayState | undefined {
     const ghost = computeGhost(state);
-    if (!state.ui.selection && !ghost) return undefined;
-    return { selected: state.ui.selection, ghost };
+    const wirePreview = computeWirePreview(state);
+    if (!state.ui.selection && !ghost && !wirePreview) return undefined;
+    return { selected: state.ui.selection, ghost, wirePreview };
   }
 
   function overlaySignature(ui: UIState): string {
@@ -403,7 +495,11 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       selection: ui.selection,
       drag: ui.drag,
       hover: ui.hover,
+      pointer: ui.pointer,
       toolKind: ui.toolKind,
+      tool: ui.tool,
+      adhocDraft: ui.adhocDraft,
+      wireStart: ui.wireStart,
     });
   }
 
@@ -456,7 +552,13 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     undoButton.disabled = history.past.length === 0;
     redoButton.disabled = history.future.length === 0;
 
-    const sidebarKey = `${ui.mode}|${ui.tool}|${ui.selection ? `${ui.selection.kind}:${ui.selection.id}` : ''}`;
+    const sidebarKey = [
+      ui.mode,
+      ui.tool,
+      ui.selection ? `${ui.selection.kind}:${ui.selection.id}` : '',
+      ui.adhocDraft.length,
+      ui.wireStart ? `${ui.wireStart.strip},${ui.wireStart.position}` : '',
+    ].join('|');
     if (renderedSidebarKey !== sidebarKey || renderedSidebarDoc !== doc) {
       renderedSidebarKey = sidebarKey;
       renderedSidebarDoc = doc;
@@ -524,6 +626,47 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     });
   }
 
+  function handleAdhocClick(hole: HoleRef): void {
+    const { ui } = store.getState();
+    store.updateUI({
+      adhocDraft: addAdhocDraftHole(ui.adhocDraft, hole),
+      message: null,
+    });
+  }
+
+  function finishAdhocPart(): void {
+    const { doc, ui } = store.getState();
+    if (ui.mode !== 'layout' || ui.tool !== 'adhoc') return;
+    lastAdhocClick = null;
+    const result = finalizeAdhocDraft(doc, ui.adhocDraft);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    store.setDocument(result.doc);
+    store.updateUI({
+      adhocDraft: [],
+      selection: { kind: 'component', id: result.component.id },
+      message: null,
+    });
+  }
+
+  function handleWireClick(hole: HoleRef): void {
+    const { doc, ui } = store.getState();
+    const outcome = resolveWireClick(doc, ui.wireStart, hole);
+    if (outcome.doc) store.setDocument(outcome.doc);
+    const patch: Partial<UIState> = {
+      wireStart: outcome.start,
+      message: outcome.error,
+    };
+    if (outcome.wire) {
+      patch.selection = null;
+      patch.hover = { hole };
+      patch.pointer = null;
+    }
+    store.updateUI(patch);
+  }
+
   function rotateSelected(): void {
     const { doc, ui } = store.getState();
     if (ui.mode !== 'layout' || ui.selection?.kind !== 'component') return;
@@ -538,8 +681,15 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
   function deleteSelected(): void {
     const { doc, ui } = store.getState();
-    if (ui.mode !== 'layout' || ui.selection?.kind !== 'component') return;
-    const result = deleteComponent(doc, ui.selection.id);
+    if (ui.mode !== 'layout' || !ui.selection) return;
+    if (ui.selection.kind === 'cut') return;
+    const selection = ui.selection;
+    let result: EditResult;
+    if (selection.kind === 'component') {
+      result = deleteComponent(doc, selection.id);
+    } else {
+      result = deleteWire(doc, selection.id);
+    }
     if (!result.ok) {
       store.updateUI({ message: result.error });
       return;
@@ -602,12 +752,30 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   }
 
   function activateTool(tool: Tool): void {
+    lastAdhocClick = null;
     if (tool === 'select') {
       cancelDragGesture(false);
       store.updateUI({
         tool: 'select',
         toolKind: null,
+        adhocDraft: [],
+        wireStart: null,
         hover: null,
+        pointer: null,
+        drag: null,
+        message: null,
+      });
+      return;
+    }
+    if (tool === 'adhoc' || tool === 'wire') {
+      cancelDragGesture(false);
+      store.updateUI({
+        tool,
+        toolKind: null,
+        adhocDraft: [],
+        wireStart: null,
+        hover: null,
+        pointer: null,
         drag: null,
         message: null,
       });
@@ -622,7 +790,10 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     store.updateUI({
       tool,
       toolKind: result.kind,
+      adhocDraft: [],
+      wireStart: null,
       hover: null,
+      pointer: null,
       drag: null,
       message: null,
     });
@@ -636,6 +807,9 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     store.updateUI({
       drag: null,
       hover: null,
+      pointer: null,
+      adhocDraft: [],
+      wireStart: null,
       selection: selectionExists(doc, ui.selection),
       message: null,
     });
@@ -666,6 +840,10 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         selection: { kind: 'component', id: componentId },
         message: null,
       });
+      return;
+    }
+    if (action === 'finish-adhoc') {
+      finishAdhocPart();
       return;
     }
     if (action === 'rotate') {
@@ -757,7 +935,15 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     button.addEventListener('click', () => {
       const mode: Mode = button.dataset.mode === 'nets' ? 'nets' : 'layout';
       if (drag) cancelDragGesture(false);
-      store.updateUI({ mode, message: null, hover: null, drag: null });
+      store.updateUI({
+        mode,
+        message: null,
+        hover: null,
+        pointer: null,
+        drag: null,
+        adhocDraft: [],
+        wireStart: null,
+      });
     });
   }
 
@@ -817,6 +1003,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
   let pan: PanGesture | null = null;
   let drag: DragGesture | null = null;
+  /** Last ad-hoc click, for detecting a double-click finish without duplicating a pin. */
+  let lastAdhocClick: { time: number; x: number; y: number } | null = null;
 
   function eventToLogical(event: { clientX: number; clientY: number }): Point {
     const rect = svg.getBoundingClientRect();
@@ -892,24 +1080,30 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
   function updateHoverFromEvent(event: PointerEvent): void {
     const { doc, ui } = store.getState();
-    if (ui.mode === 'layout' && ui.tool !== 'select' && ui.toolKind) {
-      const logical = eventToLogical(event);
-      const hole = holeAtPoint(doc.board, logical);
-      if (hole) {
-        const current = ui.hover?.hole;
-        if (
-          !current ||
-          current.strip !== hole.strip ||
-          current.position !== hole.position
-        ) {
-          store.updateUI({ hover: { hole } });
-        }
-      } else if (ui.hover !== null) {
-        store.updateUI({ hover: null });
+    if (ui.mode !== 'layout' || ui.tool === 'select') {
+      if (ui.hover !== null || ui.pointer !== null) {
+        store.updateUI({ hover: null, pointer: null });
       }
-    } else if (ui.hover !== null) {
-      store.updateUI({ hover: null });
+      return;
     }
+    const logical = eventToLogical(event);
+    const hole = holeAtPoint(doc.board, logical);
+    const nextHover: UIState['hover'] = hole ? { hole } : null;
+    const wireTracking = ui.tool === 'wire' && ui.wireStart !== null;
+    const nextPointer: Point | null = wireTracking ? logical : null;
+    const hoverChanged =
+      (nextHover === null) !== (ui.hover === null) ||
+      (nextHover !== null && ui.hover !== null && !sameHole(nextHover.hole, ui.hover.hole));
+    const pointerChanged =
+      (nextPointer === null) !== (ui.pointer === null) ||
+      (nextPointer !== null &&
+        ui.pointer !== null &&
+        (nextPointer.x !== ui.pointer.x || nextPointer.y !== ui.pointer.y));
+    if (!hoverChanged && !pointerChanged) return;
+    const patch: Partial<UIState> = {};
+    if (hoverChanged) patch.hover = nextHover;
+    if (pointerChanged) patch.pointer = nextPointer;
+    store.updateUI(patch);
   }
 
   svg.addEventListener('pointerdown', (event) => {
@@ -925,6 +1119,45 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     }
 
     if (ui.mode === 'layout') {
+      if (ui.tool === 'adhoc') {
+        const hole = holeAtPoint(doc.board, logical);
+        if (hole) {
+          event.preventDefault();
+          // The second press of a double-click finishes the part instead of
+          // adding the same hole as another pin. Track it by time/distance so
+          // it works in every browser regardless of PointerEvent.detail.
+          const now = performance.now();
+          const doubleClick =
+            event.detail >= 2 ||
+            (lastAdhocClick !== null &&
+              now - lastAdhocClick.time <= 400 &&
+              Math.hypot(event.clientX - lastAdhocClick.x, event.clientY - lastAdhocClick.y) <=
+                6);
+          if (doubleClick) {
+            finishAdhocPart();
+            return;
+          }
+          lastAdhocClick = { time: now, x: event.clientX, y: event.clientY };
+          handleAdhocClick(hole);
+          return;
+        }
+        beginPan(event, false);
+        event.preventDefault();
+        return;
+      }
+
+      if (ui.tool === 'wire') {
+        const hole = holeAtPoint(doc.board, logical);
+        if (hole) {
+          event.preventDefault();
+          handleWireClick(hole);
+          return;
+        }
+        beginPan(event, false);
+        event.preventDefault();
+        return;
+      }
+
       if (ui.tool !== 'select') {
         // Re-read the picker count so an invalid size is rejected with a
         // message even if the input's change event has not fired yet.
@@ -973,6 +1206,20 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         }
       }
 
+      const wireEl = target?.closest?.('[data-wire-id]') ?? null;
+      if (wireEl && svg.contains(wireEl)) {
+        const wireId = wireEl.getAttribute('data-wire-id');
+        const wire = wireId ? doc.wires.find((item) => item.id === wireId) : undefined;
+        if (wire) {
+          event.preventDefault();
+          store.updateUI({
+            selection: { kind: 'wire', id: wire.id },
+            message: null,
+          });
+          return;
+        }
+      }
+
       // Background: pan; a plain click clears the selection on pointer-up.
       beginPan(event, true);
       event.preventDefault();
@@ -982,6 +1229,13 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     // Nets mode board is read-only in this phase: pan only.
     beginPan(event, false);
     event.preventDefault();
+  });
+
+  svg.addEventListener('dblclick', (event) => {
+    const { ui } = store.getState();
+    if (ui.mode !== 'layout' || ui.tool !== 'adhoc') return;
+    event.preventDefault();
+    if (ui.adhocDraft.length > 0) finishAdhocPart();
   });
 
   svg.addEventListener('pointermove', (event) => {
@@ -1059,7 +1313,9 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   svg.addEventListener('pointerleave', () => {
     if (drag || pan) return;
     const { ui } = store.getState();
-    if (ui.hover !== null) store.updateUI({ hover: null });
+    if (ui.hover !== null || ui.pointer !== null) {
+      store.updateUI({ hover: null, pointer: null });
+    }
   });
 
   // ----- Keyboard shortcuts -------------------------------------------------
@@ -1103,10 +1359,14 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         return;
       }
       if (ui.mode === 'layout') {
+        lastAdhocClick = null;
         store.updateUI({
           tool: 'select',
           toolKind: null,
+          adhocDraft: [],
+          wireStart: null,
           hover: null,
+          pointer: null,
           drag: null,
           message: null,
         });
@@ -1116,13 +1376,32 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
     if (ui.mode !== 'layout') return;
 
+    if (ui.tool === 'adhoc') {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finishAdhocPart();
+        return;
+      }
+      if (event.key === 'Backspace') {
+        event.preventDefault();
+        lastAdhocClick = null;
+        if (ui.adhocDraft.length > 0) {
+          store.updateUI({
+            adhocDraft: removeLastAdhocDraftHole(ui.adhocDraft),
+            message: null,
+          });
+        }
+        return;
+      }
+    }
+
     if ((event.key === 'r' || event.key === 'R') && !event.altKey) {
       rotateSelected();
       return;
     }
 
     if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (ui.selection?.kind === 'component') {
+      if (ui.selection?.kind === 'component' || ui.selection?.kind === 'wire') {
         event.preventDefault();
         deleteSelected();
       }

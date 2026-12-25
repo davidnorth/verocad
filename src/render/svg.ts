@@ -1,4 +1,4 @@
-import type { BodyRect, Component, VerocadDocument } from '../model/types';
+import type { BodyRect, Component, HoleRef, VerocadDocument } from '../model/types';
 import type { BoardLike, Point } from '../model/geometry';
 import { boardExtent, canonicalToLogical, holeCenter, holeKey } from '../model/geometry';
 import { pinRefOf } from '../model/refs';
@@ -39,6 +39,17 @@ export interface GhostPreview {
 }
 
 /**
+ * Live preview of the straight wire being drawn. Endpoint b may be a
+ * fractional canonical point (the raw pointer) when it is not snapped to a
+ * hole; valid=false draws it in the invalid/short colour.
+ */
+export interface WirePreviewState {
+  a: HoleRef;
+  b: { strip: number; position: number };
+  valid: boolean;
+}
+
+/**
  * Optional overlay inputs. Every field is a hook for later phases; when no
  * overlay input is supplied the overlays layer is omitted entirely.
  */
@@ -57,6 +68,8 @@ export interface OverlayState {
   selected?: SelectionRef | null;
   /** Ghost preview for a placement tool or a component drag. */
   ghost?: GhostPreview | null;
+  /** Live preview of a wire being drawn with the wire tool. */
+  wirePreview?: WirePreviewState | null;
 }
 
 export interface BoardSvgOptions {
@@ -247,6 +260,21 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     );
   }
 
+  if (overlays.wirePreview) {
+    const { a, b, valid } = overlays.wirePreview;
+    const p1 = holeCenter(board, a);
+    const p2 = holeCenter(board, b);
+    const colour = valid ? PALETTE.wire : PALETTE.short;
+    const previewParts = [
+      `<line x1="${num(p1.x)}" y1="${num(p1.y)}" x2="${num(p2.x)}" y2="${num(p2.y)}" stroke="${colour}" stroke-width="0.17" stroke-linecap="round" stroke-dasharray="0.26 0.14" stroke-opacity="0.85"/>`,
+      `<circle cx="${num(p1.x)}" cy="${num(p1.y)}" r="0.22" fill="${colour}" fill-opacity="0.28" stroke="${colour}" stroke-width="0.06"/>`,
+      `<circle cx="${num(p2.x)}" cy="${num(p2.y)}" r="0.22" fill="${colour}" fill-opacity="0.28" stroke="${colour}" stroke-width="0.06" stroke-dasharray="0.12 0.08"/>`,
+    ];
+    parts.push(
+      `<g data-wire-preview="${valid ? 'valid' : 'invalid'}" pointer-events="none">${previewParts.join('')}</g>`,
+    );
+  }
+
   const selected = overlays.selected;
   if (selected) {
     if (selected.kind === 'component') {
@@ -352,6 +380,7 @@ export function renderBoardContent(doc: VerocadDocument, overlays?: OverlayState
     const b = holeCenter(board, wire.b);
     wireParts.push(
       `<g data-wire-id="${escapeXml(wire.id)}">` +
+        `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="transparent" stroke-width="0.5" pointer-events="stroke" data-wire-hit="true"/>` +
         `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.wire}" stroke-width="${WIRE_WIDTH}" stroke-linecap="round"/>` +
         `<circle cx="${num(a.x)}" cy="${num(a.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
         `<circle cx="${num(b.x)}" cy="${num(b.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +

@@ -3,6 +3,7 @@ import { createUniqueId } from './document';
 import { isHoleInBounds } from './geometry';
 import {
   autoRef,
+  buildAdhocComponent,
   buildComponent,
   describeKind,
   firstOutOfBoundsPin,
@@ -98,22 +99,11 @@ function validatePinNameInput(
   return { ok: true, name };
 }
 
-/**
- * Place a library part anchored at pin 1's hole. Rejects invalid template
- * parameters and any placement whose pins would leave the board.
- */
-export function placeComponent(
+function resolvePlacementIdentity(
   doc: VerocadDocument,
   kind: ComponentKind,
-  anchor: HoleRef,
-  options: { ref?: string; id?: string } = {},
-): PlaceResult {
-  const kindError = validateKind(kind);
-  if (kindError) return { ok: false, error: kindError };
-  if (!isHoleInBounds(doc.board, anchor)) {
-    return { ok: false, error: 'Anchor hole is outside the board.' };
-  }
-
+  options: { ref?: string; id?: string },
+): { ok: true; ref: string; id: string } | { ok: false; error: string } {
   let ref: string;
   if (options.ref !== undefined) {
     const checked = validateRefInput(doc, options.ref);
@@ -135,8 +125,29 @@ export function placeComponent(
       doc.components.map((component) => component.id),
     );
   }
+  return { ok: true, ref, id };
+}
 
-  const component = buildComponent(kind, anchor, ref, id);
+/**
+ * Place a library part anchored at pin 1's hole. Rejects invalid template
+ * parameters and any placement whose pins would leave the board.
+ */
+export function placeComponent(
+  doc: VerocadDocument,
+  kind: ComponentKind,
+  anchor: HoleRef,
+  options: { ref?: string; id?: string } = {},
+): PlaceResult {
+  const kindError = validateKind(kind);
+  if (kindError) return { ok: false, error: kindError };
+  if (!isHoleInBounds(doc.board, anchor)) {
+    return { ok: false, error: 'Anchor hole is outside the board.' };
+  }
+
+  const identity = resolvePlacementIdentity(doc, kind, options);
+  if (!identity.ok) return identity;
+
+  const component = buildComponent(kind, anchor, identity.ref, identity.id);
   const outPin = firstOutOfBoundsPin(doc.board, component);
   if (outPin) {
     return {
@@ -145,6 +156,41 @@ export function placeComponent(
     };
   }
 
+  return {
+    ok: true,
+    doc: { ...doc, components: [...doc.components, component] },
+    component,
+  };
+}
+
+/**
+ * Place an ad-hoc multi-pin part from holes clicked in pin order. Pins become
+ * "1".."n", the ref auto-assigns as X{n} unless supplied, and the body
+ * auto-fits the pin bounds. At least one pin is required.
+ */
+export function placeAdhocComponent(
+  doc: VerocadDocument,
+  holes: readonly HoleRef[],
+  options: { ref?: string; id?: string } = {},
+): PlaceResult {
+  if (holes.length === 0) {
+    return { ok: false, error: 'An ad-hoc part needs at least one pin.' };
+  }
+  for (let index = 0; index < holes.length; index++) {
+    const hole = holes[index];
+    if (!isHoleInBounds(doc.board, hole)) {
+      return {
+        ok: false,
+        error: `Cannot place ad-hoc part: pin ${index + 1} at strip ${hole.strip}, position ${hole.position} would fall outside the board.`,
+      };
+    }
+  }
+
+  const kind: ComponentKind = { type: 'adhoc' };
+  const identity = resolvePlacementIdentity(doc, kind, options);
+  if (!identity.ok) return identity;
+
+  const component = buildAdhocComponent(holes, identity.ref, identity.id);
   return {
     ok: true,
     doc: { ...doc, components: [...doc.components, component] },

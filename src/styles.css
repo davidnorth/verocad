@@ -353,6 +353,32 @@ input {
   outline-offset: 2px;
 }
 
+.tool-draft {
+  margin-top: 0.55rem;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}
+
+.tool-draft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.tool-draft-count {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-draft .panel-hint {
+  margin-top: 0.4rem;
+}
+
 /* Selection panel */
 .selection-summary {
   display: flex;
@@ -552,6 +578,10 @@ input {
 
 .board-svg.tool-select [data-component-id] {
   cursor: move;
+}
+
+.board-svg.tool-select [data-wire-id] {
+  cursor: pointer;
 }
 
 .board-svg.is-dragging {

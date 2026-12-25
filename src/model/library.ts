@@ -292,6 +292,29 @@ export function buildComponent(
   };
 }
 
+/**
+ * Build an ad-hoc multi-pin part from clicked holes in pin order. Pins become
+ * "1".."n" and the body auto-fits the pin bounds with the ad-hoc margins.
+ */
+export function buildAdhocComponent(
+  holes: readonly HoleRef[],
+  ref: string,
+  id: string,
+): Component {
+  const kind: ComponentKind = { type: 'adhoc' };
+  const pins: Pin[] = holes.map((hole, index) => ({
+    name: String(index + 1),
+    hole: { strip: hole.strip, position: hole.position },
+  }));
+  return {
+    id,
+    ref,
+    kind,
+    body: deriveBody(kind, pins),
+    pins,
+  };
+}
+
 /** Translate all pins by an integer hole offset and recompute the body. */
 export function translateComponent(component: Component, ds: number, dp: number): Component {
   if (ds === 0 && dp === 0) return component;

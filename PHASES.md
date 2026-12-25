@@ -36,7 +36,7 @@ ready to commit. The next phase is the first unchecked item.
 - [x] **Phase 1 — Foundation: scaffold, data model, solver** · `feat: scaffold project with data model and connectivity solver`
 - [x] **Phase 2 — Board view: SVG, viewport, orientation, board size** · `feat: render board in SVG with zoom-to-fit, pan/zoom and orientation toggle`
 - [x] **Phase 3 — Layout core: components, selection, undo/redo** · `feat: add component placement, selection, editing and undo/redo`
-- [ ] **Phase 4 — Layout tools: ad-hoc parts and wires** · `feat: add ad-hoc component and wire layout tools`
+- [x] **Phase 4 — Layout tools: ad-hoc parts and wires** · `feat: add ad-hoc component and wire layout tools`
 - [ ] **Phase 5 — Layout tools: breaks and shortcuts** · `feat: add strip-break tool with drag-to-cut and keyboard shortcuts`
 - [ ] **Phase 6 — Nets sidebar and pin assignment** · `feat: add nets mode with net sidebar and click-to-assign pins`
 - [ ] **Phase 7 — Checking UI, warnings, continuity probe** · `feat: add net statuses, warnings, short highlights and continuity probe`

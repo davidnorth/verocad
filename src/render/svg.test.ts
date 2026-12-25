@@ -260,6 +260,43 @@ describe('SVG board renderer', () => {
     expect(cutSelected).toContain('data-selected-cut="k1"');
   });
 
+  it('renders a live wire preview in the wire colour when valid and short colour when invalid', () => {
+    const doc = makeDoc();
+
+    expect(renderBoardContent(doc, { wirePreview: null })).not.toContain('data-layer="overlays"');
+
+    const valid = renderBoardContent(doc, {
+      wirePreview: {
+        a: { strip: 0, position: 1 },
+        b: { strip: 2, position: 1 },
+        valid: true,
+      },
+    });
+    const validOverlays = valid.slice(valid.indexOf('data-layer="overlays"'));
+    expect(validOverlays).toContain('data-wire-preview="valid"');
+    expect(validOverlays).toContain(`stroke="${PALETTE.wire}"`);
+    expect(validOverlays).not.toContain(`stroke="${PALETTE.short}"`);
+    expect(validOverlays).toContain('stroke-dasharray');
+    expect(valid.indexOf('data-wire-preview')).toBeGreaterThan(
+      valid.indexOf('data-layer="pins"'),
+    );
+
+    const invalid = renderBoardContent(doc, {
+      wirePreview: {
+        a: { strip: 0, position: 1 },
+        // Fractional canonical pointer position off the snapped holes.
+        b: { strip: 2.25, position: 1.5 },
+        valid: false,
+      },
+    });
+    const invalidOverlays = invalid.slice(invalid.indexOf('data-layer="overlays"'));
+    expect(invalidOverlays).toContain('data-wire-preview="invalid"');
+    expect(invalidOverlays).toContain(`stroke="${PALETTE.short}"`);
+    expect(invalidOverlays).not.toContain(`stroke="${PALETTE.wire}"`);
+    // Both endpoint markers are drawn.
+    expect(countOccurrences(invalidOverlays, '<circle')).toBe(2);
+  });
+
   it('renders ghost previews in the overlays layer, in ghost or short colour', () => {
     const doc = makeDoc();
     const ghostComponent: Component = {

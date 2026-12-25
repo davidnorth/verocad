@@ -1,4 +1,5 @@
 import type { ComponentKind, HoleRef, VerocadDocument } from '../model/types';
+import type { Point } from '../model/geometry';
 import type { TemplateType } from '../model/library';
 import type { Viewport } from '../render/viewport';
 
@@ -15,8 +16,11 @@ export const HISTORY_LIMIT = 100;
 
 export type Mode = 'layout' | 'nets';
 
-/** Active placement tool; template tools map directly to their TemplateType. */
-export type Tool = 'select' | TemplateType;
+/**
+ * Active placement tool; template tools map directly to their TemplateType,
+ * plus the ad-hoc multi-pin part tool and the straight wire tool.
+ */
+export type Tool = 'select' | TemplateType | 'adhoc' | 'wire';
 
 /** Identifies the currently selected document object. */
 export interface Selection {
@@ -39,12 +43,18 @@ export interface UIState {
   mode: Mode;
   /** Active placement tool, or 'select'. */
   tool: Tool;
-  /** Parameters of the active placement template (null for select). */
+  /** Parameters of the active placement template (null for select/wire). */
   toolKind: ComponentKind | null;
+  /** Holes clicked so far for the ad-hoc tool, in pin order. */
+  adhocDraft: HoleRef[];
+  /** First endpoint of the wire being drawn, or null when no wire is started. */
+  wireStart: HoleRef | null;
   /** Selected object, if any. */
   selection: Selection | null;
   /** Hole hovered while a placement tool is active. */
   hover: HoverState | null;
+  /** Raw logical pointer position while drawing a wire (for preview off holes). */
+  pointer: Point | null;
   /** Active component drag preview, once the pointer passes the drag threshold. */
   drag: DragUiState | null;
   /** Board viewport (pixels per hole, translation in CSS pixels). */
@@ -89,8 +99,11 @@ export function createInitialUI(): UIState {
     mode: 'layout',
     tool: 'select',
     toolKind: null,
+    adhocDraft: [],
+    wireStart: null,
     selection: null,
     hover: null,
+    pointer: null,
     drag: null,
     viewport: { scale: 20, tx: 0, ty: 0 },
     activeNetId: null,
