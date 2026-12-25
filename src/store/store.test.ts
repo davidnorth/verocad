@@ -202,6 +202,31 @@ describe('undo / redo history', () => {
     expect(store.redo()).toBe(false);
   });
 
+  it('resetDocument replaces the doc and clears undo/redo without a history entry', () => {
+    const d0 = docWithStrips(2);
+    const d1 = docWithStrips(3);
+    const d2 = docWithStrips(4);
+    const store = createStore(d0);
+    store.setDocument(d1);
+    store.undo(); // doc d0, future [d1]
+    expect(store.canRedo()).toBe(true);
+
+    const seen: VerocadDocument[] = [];
+    store.subscribe((state) => seen.push(state.doc));
+    store.resetDocument(d2);
+    expect(store.getState().doc).toBe(d2);
+    expect(store.getState().history).toEqual({ past: [], future: [] });
+    expect(store.canUndo()).toBe(false);
+    expect(store.canRedo()).toBe(false);
+    expect(seen).toEqual([d2]);
+
+    // Resetting to the same reference still clears history.
+    store.setDocument(d1);
+    expect(store.canUndo()).toBe(true);
+    store.resetDocument(d1);
+    expect(store.getState().history).toEqual({ past: [], future: [] });
+  });
+
   it('keeps history complete when commits and undo/redo interleave', () => {
     const docs = Array.from({ length: 8 }, (_, index) => docWithStrips(index + 2));
     const store = createStore(docs[0]);

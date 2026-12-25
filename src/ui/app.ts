@@ -6,6 +6,15 @@ import type {
   PinRef,
   VerocadDocument,
 } from '../model/types';
+import { createEmptyDocument } from '../model/document';
+import { formatDocumentErrors, parseDocument, serializeDocument } from '../export/json';
+import {
+  clearAutosave,
+  createAutosaver,
+  getBrowserStorage,
+  type StorageLike,
+} from '../export/autosave';
+import { downloadText } from '../export/download';
 import {
   boardExtent,
   holeAtPoint,
@@ -115,6 +124,10 @@ function shellMarkup(): string {
         </nav>
         <div class="topbar-spacer"></div>
         <span class="board-summary" id="board-summary"></span>
+        <button type="button" class="btn" id="new-button" title="Start a new empty board (asks for confirmation)">New</button>
+        <button type="button" class="btn" id="open-button" title="Open a saved Verocad JSON design">Open</button>
+        <input type="file" id="open-file" accept=".json,application/json" hidden>
+        <button type="button" class="btn" id="save-button" title="Save the design as a Verocad JSON file">Save</button>
         <button type="button" class="btn" id="undo-button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" disabled>Undo</button>
         <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" disabled>Redo</button>
         <button type="button" class="btn" id="orientation-toggle" title="Toggle orientation (rotate the whole design 90°)">Orientation: Horizontal</button>
@@ -208,8 +221,19 @@ interface BreakGesture {
   painted: HoleRef[];
 }
 
+export interface CreateAppOptions {
+  /** Storage for autosave (defaults to browser localStorage; null disables it). */
+  storage?: StorageLike | null;
+  /** Optional startup status message, e.g. a corrupt-autosave notice. */
+  initialMessage?: string | null;
+}
+
 /** Mount the app shell and board view into `root`; returns the store. */
-export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store {
+export function createApp(
+  root: HTMLElement,
+  initialDoc: VerocadDocument,
+  options: CreateAppOptions = {},
+): Store {
   root.innerHTML = shellMarkup();
 
   const svg = query<SVGSVGElement>(root, '#board-svg');
@@ -219,6 +243,10 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   const boardSummary = query<HTMLElement>(root, '#board-summary');
   const orientationButton = query<HTMLButtonElement>(root, '#orientation-toggle');
   const fitButton = query<HTMLButtonElement>(root, '#fit-button');
+  const newButton = query<HTMLButtonElement>(root, '#new-button');
+  const openButton = query<HTMLButtonElement>(root, '#open-button');
+  const openInput = query<HTMLInputElement>(root, '#open-file');
+  const saveButton = query<HTMLButtonElement>(root, '#save-button');
   const undoButton = query<HTMLButtonElement>(root, '#undo-button');
   const redoButton = query<HTMLButtonElement>(root, '#redo-button');
   const sizeForm = query<HTMLFormElement>(root, '#board-size-form');
@@ -228,7 +256,27 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   const modeButtons = [...root.querySelectorAll<HTMLButtonElement>('.mode-tab')];
 
   const store = createStore(initialDoc);
+  if (options.initialMessage) {
+    store.updateUI({ message: options.initialMessage });
+  }
   let canvasSize: Size = { width: 0, height: 0 };
+
+  // Autosave: debounced write whenever the document changes. New board cancels
+  // pending writes and clears the stored copy; Open schedules the loaded doc.
+  const storage =
+    options.storage !== undefined ? options.storage : getBrowserStorage();
+  const autosaver = createAutosaver(storage, {
+    onError: storage
+      ? (error) => store.updateUI({ message: `Autosave failed: ${error}` })
+      : undefined,
+  });
+  let autosaveEnabled = true;
+  let lastAutosaveDoc = store.getState().doc;
+  store.subscribe((state) => {
+    if (state.doc === lastAutosaveDoc) return;
+    lastAutosaveDoc = state.doc;
+    if (autosaveEnabled) autosaver.schedule(state.doc);
+  });
 
   // Template picker values survive sidebar re-renders.
   const templateCounts: Record<CountTemplate, string> = {
@@ -246,7 +294,10 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   }
 
   function fitToCanvas(patch: Partial<UIState> = {}): void {
-    if (canvasSize.width <= 0 || canvasSize.height <= 0) return;
+    if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+      if (Object.keys(patch).length > 0) store.updateUI(patch);
+      return;
+    }
     const { doc } = store.getState();
     const viewport = fitViewport(boardExtent(doc.board), canvasSize);
     store.updateUI({ ...patch, viewport });
@@ -1145,6 +1196,49 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     });
   }
 
+  /** Abort a background pan gesture, if one is in progress. */
+  function cancelPanGesture(): void {
+    if (!pan) return;
+    const gesture = pan;
+    pan = null;
+    if (svg.hasPointerCapture(gesture.pointerId)) {
+      svg.releasePointerCapture(gesture.pointerId);
+    }
+    svg.classList.remove('is-panning');
+  }
+
+  /**
+   * Replace the whole design (Open or New): clear history, reset mode/tool,
+   * selection, active net and all transient UI, then zoom to fit the new board.
+   */
+  function resetForLoadedDocument(
+    doc: VerocadDocument,
+    message: string | null,
+  ): void {
+    cancelBreakGesture();
+    if (drag) cancelDragGesture(false);
+    cancelPanGesture();
+    lastAdhocClick = null;
+    store.resetDocument(doc);
+    fitToCanvas({
+      mode: 'layout',
+      tool: 'select',
+      toolKind: null,
+      adhocDraft: [],
+      wireStart: null,
+      selection: null,
+      hover: null,
+      pointer: null,
+      drag: null,
+      breakDrag: null,
+      activeNetId: null,
+      hoverPinRef: null,
+      hoverWarningKey: null,
+      pinnedWarningKey: null,
+      message,
+    });
+  }
+
   // ----- Sidebar tool palette and component list ---------------------------
 
   modePanel.addEventListener('click', (event) => {
@@ -1420,6 +1514,59 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   fitButton.addEventListener('click', () => {
     fitToCanvas({ message: null });
   });
+
+  // ----- File actions: New, Open, Save --------------------------------------
+
+  newButton.addEventListener('click', () => {
+    const confirmed = window.confirm(
+      'Start a new board? The current design, its undo history and the browser autosave will be cleared.',
+    );
+    if (!confirmed) return;
+    autosaver.cancel();
+    autosaveEnabled = false;
+    try {
+      resetForLoadedDocument(createEmptyDocument(), null);
+      clearAutosave(storage);
+    } finally {
+      autosaveEnabled = true;
+    }
+  });
+
+  openButton.addEventListener('click', () => {
+    openInput.value = '';
+    openInput.click();
+  });
+
+  openInput.addEventListener('change', () => {
+    const file = openInput.files?.[0];
+    openInput.value = '';
+    if (!file) return;
+    void (async () => {
+      let text: string;
+      try {
+        text = await file.text();
+      } catch {
+        store.updateUI({ message: `Could not read "${file.name}".` });
+        return;
+      }
+      const result = parseDocument(text);
+      if (!result.ok) {
+        store.updateUI({ message: formatDocumentErrors(result.errors, file.name) });
+        return;
+      }
+      autosaver.cancel();
+      resetForLoadedDocument(result.doc, null);
+    })();
+  });
+
+  saveButton.addEventListener('click', () => {
+    const { doc } = store.getState();
+    downloadText('verocad-board.json', serializeDocument(doc), 'application/json');
+  });
+
+  // Flush a pending debounced autosave before the page goes away.
+  window.addEventListener('beforeunload', () => autosaver.flush());
+  window.addEventListener('pagehide', () => autosaver.flush());
 
   // Board dimension form with shrink validation.
   sizeForm.addEventListener('submit', (event) => {

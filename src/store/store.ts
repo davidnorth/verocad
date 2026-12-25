@@ -97,6 +97,11 @@ export interface Store {
   subscribe(listener: Listener): () => void;
   /** Single document commit path: pushes the previous doc onto undo, clears redo. */
   setDocument(next: DocumentUpdate): void;
+  /**
+   * Replace the document and clear undo/redo history without creating a
+   * history entry. Used by New board and Open (loading a file).
+   */
+  resetDocument(next: VerocadDocument): void;
   updateUI(patch: UIUpdate): void;
   /** Undo one document edit; returns false when there is nothing to undo. */
   undo(): boolean;
@@ -159,6 +164,11 @@ export function createStore(initialDoc: VerocadDocument): Store {
         past.splice(0, past.length - HISTORY_LIMIT);
       }
       state = { ...state, doc, history: { past, future: [] } };
+      emit();
+    },
+
+    resetDocument(next) {
+      state = { ...state, doc: next, history: { past: [], future: [] } };
       emit();
     },
 
