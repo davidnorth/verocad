@@ -1,0 +1,381 @@
+import type { BodyRect, Component, VerocadDocument } from '../model/types';
+import type { BoardLike, Point } from '../model/geometry';
+import { boardExtent, canonicalToLogical, holeCenter, holeKey } from '../model/geometry';
+import { pinRefOf } from '../model/refs';
+import { stripSegments } from '../model/strips';
+import { PALETTE } from './palette';
+import type { ViewBox } from './viewport';
+
+/**
+ * Pure SVG board renderer.
+ *
+ * Works from a document plus view options only; selection, hover and probe
+ * highlights are optional overlay inputs. All colours are inline attributes
+ * from the palette, so the output is self-contained and can be reused for
+ * PNG export. Layers are emitted back to front:
+ *   board → strips → holes → breaks → wires → bodies → pins → overlays.
+ * Nothing here touches the DOM: both live UI and export consume the strings.
+ */
+
+const COPPER_THICKNESS = 0.62;
+const HOLE_RADIUS = 0.16;
+const BREAK_ARM = 0.3;
+const WIRE_WIDTH = 0.13;
+const WIRE_ENDPOINT_RADIUS = 0.2;
+const PIN_RADIUS = 0.28;
+const PIN_INNER_RADIUS = 0.1;
+const BODY_RADIUS = 0.26;
+const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+
+export interface SelectionRef {
+  kind: 'component' | 'wire' | 'cut';
+  id: string;
+}
+
+/**
+ * Optional overlay inputs. Every field is a hook for later phases; when no
+ * overlay input is supplied the overlays layer is omitted entirely.
+ */
+export interface OverlayState {
+  /** Hole keys ("strip,position") to highlight, e.g. continuity probe. */
+  highlightHoles?: ReadonlySet<string>;
+  /** Pin refs to highlight. */
+  highlightPins?: ReadonlySet<string>;
+  /** Wire ids to highlight. */
+  highlightWires?: ReadonlySet<string>;
+  /** Hole keys belonging to shorted physical nets. */
+  shortHoles?: ReadonlySet<string>;
+  /** Wire ids belonging to shorted physical nets. */
+  shortWires?: ReadonlySet<string>;
+  /** Current selection outline. */
+  selected?: SelectionRef | null;
+}
+
+export interface BoardSvgOptions {
+  viewBox: ViewBox;
+  /** Output pixel width / height of the SVG element. */
+  width: number;
+  height: number;
+  background?: string;
+  overlays?: OverlayState;
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/** Compact, deterministic number formatting for SVG attributes. */
+function num(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Number(value.toFixed(4));
+  return Object.is(rounded, -0) ? '0' : String(rounded);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Logical bounding rect of a canonical body rectangle, in both orientations. */
+export function bodyLogicalRect(board: BoardLike, body: BodyRect): Rect {
+  const corners: Point[] = [
+    canonicalToLogical(board, body.strip, body.position),
+    canonicalToLogical(board, body.strip, body.position + body.width),
+    canonicalToLogical(board, body.strip + body.height, body.position),
+    canonicalToLogical(board, body.strip + body.height, body.position + body.width),
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const corner of corners) {
+    minX = Math.min(minX, corner.x);
+    minY = Math.min(minY, corner.y);
+    maxX = Math.max(maxX, corner.x);
+    maxY = Math.max(maxY, corner.y);
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+/** Logical rect for a copper segment on a strip, via the geometry mapping. */
+function stripSegmentRect(board: BoardLike, strip: number, start: number, end: number): Rect {
+  const a = canonicalToLogical(board, strip, start);
+  const b = canonicalToLogical(board, strip, end);
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  const w = Math.abs(b.x - a.x);
+  const h = Math.abs(b.y - a.y);
+  if (w >= h) {
+    return { x, y: y - COPPER_THICKNESS / 2, w, h: COPPER_THICKNESS };
+  }
+  return { x: x - COPPER_THICKNESS / 2, y, w: COPPER_THICKNESS, h };
+}
+
+function componentLabel(board: BoardLike, component: Component, rect: Rect): string {
+  if (component.kind.type === 'terminal') return '';
+  const center = canonicalToLogical(
+    board,
+    component.body.strip + component.body.height / 2,
+    component.body.position + component.body.width / 2,
+  );
+  const textLength = Math.max(1, component.ref.length);
+  let fontSize = clamp(Math.min(rect.w, rect.h) * 0.38, 0.24, 0.5);
+  const estimatedWidth = (size: number): number => textLength * size * 0.62;
+  const fitsHorizontal = estimatedWidth(fontSize) <= rect.w - 0.16;
+  const rotate = !fitsHorizontal && rect.h > rect.w;
+  const available = Math.max(0.1, (rotate ? rect.h : rect.w) - 0.16);
+  if (estimatedWidth(fontSize) > available) {
+    fontSize = Math.max(0.16, available / (textLength * 0.62));
+  }
+  const transform = rotate
+    ? ` transform="rotate(-90 ${num(center.x)} ${num(center.y)})"`
+    : '';
+  return `<text x="${num(center.x)}" y="${num(center.y)}" fill="${PALETTE.bodyDetail}" font-family="${FONT_FAMILY}" font-size="${num(fontSize)}" font-weight="600" text-anchor="middle" dominant-baseline="central"${transform} data-body-label="true">${escapeXml(component.ref)}</text>`;
+}
+
+function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined): string {
+  if (!overlays) return '';
+  const { board } = doc;
+  const parts: string[] = [];
+
+  if (overlays.highlightWires && overlays.highlightWires.size > 0) {
+    for (const wire of doc.wires) {
+      if (!overlays.highlightWires.has(wire.id)) continue;
+      const a = holeCenter(board, wire.a);
+      const b = holeCenter(board, wire.b);
+      parts.push(
+        `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.highlight}" stroke-width="0.26" stroke-linecap="round" stroke-opacity="0.5" data-highlight-wire="${escapeXml(wire.id)}"/>`,
+      );
+    }
+  }
+
+  if (overlays.highlightHoles && overlays.highlightHoles.size > 0) {
+    for (let strip = 0; strip < board.strips; strip++) {
+      for (let position = 0; position < board.holesPerStrip; position++) {
+        const hole = { strip, position };
+        if (!overlays.highlightHoles.has(holeKey(hole))) continue;
+        const c = holeCenter(board, hole);
+        parts.push(
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.36" fill="${PALETTE.highlight}" fill-opacity="0.3" stroke="${PALETTE.highlight}" stroke-width="0.06" stroke-opacity="0.85" data-highlight-hole="${holeKey(hole)}"/>`,
+        );
+      }
+    }
+  }
+
+  if (overlays.highlightPins && overlays.highlightPins.size > 0) {
+    for (const component of doc.components) {
+      for (const pin of component.pins) {
+        const ref = pinRefOf(component, pin);
+        if (!overlays.highlightPins.has(ref)) continue;
+        const c = holeCenter(board, pin.hole);
+        parts.push(
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.43" fill="${PALETTE.highlight}" fill-opacity="0.22" stroke="${PALETTE.highlight}" stroke-width="0.1" data-highlight-pin="${escapeXml(ref)}"/>`,
+        );
+      }
+    }
+  }
+
+  if (overlays.shortWires && overlays.shortWires.size > 0) {
+    for (const wire of doc.wires) {
+      if (!overlays.shortWires.has(wire.id)) continue;
+      const a = holeCenter(board, wire.a);
+      const b = holeCenter(board, wire.b);
+      parts.push(
+        `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.short}" stroke-width="0.28" stroke-linecap="round" stroke-opacity="0.6" data-short-wire="${escapeXml(wire.id)}"/>`,
+      );
+    }
+  }
+
+  if (overlays.shortHoles && overlays.shortHoles.size > 0) {
+    for (let strip = 0; strip < board.strips; strip++) {
+      for (let position = 0; position < board.holesPerStrip; position++) {
+        const hole = { strip, position };
+        if (!overlays.shortHoles.has(holeKey(hole))) continue;
+        const c = holeCenter(board, hole);
+        parts.push(
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.38" fill="${PALETTE.short}" fill-opacity="0.55" stroke="${PALETTE.short}" stroke-width="0.07" data-short-hole="${holeKey(hole)}"/>`,
+        );
+      }
+    }
+  }
+
+  const selected = overlays.selected;
+  if (selected) {
+    if (selected.kind === 'component') {
+      const component = doc.components.find((item) => item.id === selected.id);
+      if (component) {
+        const rect = bodyLogicalRect(board, component.body);
+        parts.push(
+          `<rect x="${num(rect.x - 0.13)}" y="${num(rect.y - 0.13)}" width="${num(rect.w + 0.26)}" height="${num(rect.h + 0.26)}" rx="0.34" fill="none" stroke="${PALETTE.selection}" stroke-width="0.09" stroke-dasharray="0.3 0.18" data-selected-component="${escapeXml(component.id)}"/>`,
+        );
+      }
+    } else if (selected.kind === 'wire') {
+      const wire = doc.wires.find((item) => item.id === selected.id);
+      if (wire) {
+        const a = holeCenter(board, wire.a);
+        const b = holeCenter(board, wire.b);
+        parts.push(
+          `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.selection}" stroke-width="0.4" stroke-linecap="round" stroke-opacity="0.45" data-selected-wire="${escapeXml(wire.id)}"/>`,
+        );
+      }
+    } else {
+      const cut = doc.cuts.find((item) => item.id === selected.id);
+      if (cut) {
+        const c = canonicalToLogical(board, cut.strip, cut.centre);
+        parts.push(
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.52" fill="none" stroke="${PALETTE.selection}" stroke-width="0.08" stroke-dasharray="0.24 0.16" data-selected-cut="${escapeXml(cut.id)}"/>`,
+        );
+      }
+    }
+  }
+
+  if (parts.length === 0) return '';
+  return `<g data-layer="overlays" pointer-events="none">${parts.join('')}</g>`;
+}
+
+/**
+ * Inner SVG markup for the board (all layers, no outer <svg> element).
+ * Used directly inside the live canvas <svg>.
+ */
+export function renderBoardContent(doc: VerocadDocument, overlays?: OverlayState): string {
+  const { board } = doc;
+  const layers: string[] = [];
+
+  // 1. Board base.
+  const extent = boardExtent(board);
+  layers.push(
+    `<g data-layer="board">` +
+      `<rect x="${num(extent.minX)}" y="${num(extent.minY)}" width="${num(extent.width)}" height="${num(extent.height)}" rx="0.35" fill="${PALETTE.boardBase}" stroke="${PALETTE.boardOutline}" stroke-width="0.08"/>` +
+      `</g>`,
+  );
+
+  // 2. Copper strips, drawn with real gaps across cut intervals.
+  const stripParts: string[] = [];
+  for (const segment of stripSegments(board, doc.cuts)) {
+    const rect = stripSegmentRect(board, segment.strip, segment.start, segment.end);
+    stripParts.push(
+      `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="0.05" fill="${PALETTE.copper}" stroke="${PALETTE.copperEdge}" stroke-width="0.03" data-strip="${segment.strip}" data-segment-start="${num(segment.start)}" data-segment-end="${num(segment.end)}"/>`,
+    );
+  }
+  layers.push(`<g data-layer="strips">${stripParts.join('')}</g>`);
+
+  // 3. Holes (including holes inside a cut gap: the drill hole remains).
+  const holeParts: string[] = [];
+  for (let strip = 0; strip < board.strips; strip++) {
+    for (let position = 0; position < board.holesPerStrip; position++) {
+      const c = holeCenter(board, { strip, position });
+      holeParts.push(
+        `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${HOLE_RADIUS}" fill="${PALETTE.hole}" data-hole="${strip},${position}"/>`,
+      );
+    }
+  }
+  layers.push(`<g data-layer="holes">${holeParts.join('')}</g>`);
+
+  // 4. Break marks, centred on each cut interval.
+  const breakParts: string[] = [];
+  for (const cut of doc.cuts) {
+    const c = canonicalToLogical(board, cut.strip, cut.centre);
+    breakParts.push(
+      `<g data-cut-id="${escapeXml(cut.id)}" stroke="${PALETTE.break}" stroke-width="0.09" stroke-linecap="round">` +
+        `<title>Break on strip ${cut.strip} at ${num(cut.centre)}</title>` +
+        `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y - BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y + BREAK_ARM)}"/>` +
+        `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y + BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y - BREAK_ARM)}"/>` +
+        `</g>`,
+    );
+  }
+  layers.push(`<g data-layer="breaks">${breakParts.join('')}</g>`);
+
+  // 5. Wires with endpoint markers.
+  const wireParts: string[] = [];
+  for (const wire of doc.wires) {
+    const a = holeCenter(board, wire.a);
+    const b = holeCenter(board, wire.b);
+    wireParts.push(
+      `<g data-wire-id="${escapeXml(wire.id)}">` +
+        `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.wire}" stroke-width="${WIRE_WIDTH}" stroke-linecap="round"/>` +
+        `<circle cx="${num(a.x)}" cy="${num(a.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
+        `<circle cx="${num(b.x)}" cy="${num(b.y)}" r="${WIRE_ENDPOINT_RADIUS}" fill="${PALETTE.wireEndpoint}" stroke="${PALETTE.wire}" stroke-width="0.04"/>` +
+        `</g>`,
+    );
+  }
+  layers.push(`<g data-layer="wires">${wireParts.join('')}</g>`);
+
+  // 6. Component bodies (colour override respected), pin-1 marker and label.
+  const bodyParts: string[] = [];
+  for (const component of doc.components) {
+    const rect = bodyLogicalRect(board, component.body);
+    const fill = component.colour ?? PALETTE.body;
+    let markup =
+      `<g data-component-id="${escapeXml(component.id)}" data-ref="${escapeXml(component.ref)}">` +
+      `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="${BODY_RADIUS}" fill="${escapeXml(fill)}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09"/>`;
+    if (component.kind.type !== 'terminal' && component.pins.length > 0) {
+      const pin1 = holeCenter(board, component.pins[0].hole);
+      const center = canonicalToLogical(
+        board,
+        component.body.strip + component.body.height / 2,
+        component.body.position + component.body.width / 2,
+      );
+      const dx = center.x - pin1.x;
+      const dy = center.y - pin1.y;
+      const length = Math.hypot(dx, dy);
+      if (length > 0.01) {
+        const mx = pin1.x + (dx / length) * 0.34;
+        const my = pin1.y + (dy / length) * 0.34;
+        markup += `<circle cx="${num(mx)}" cy="${num(my)}" r="0.1" fill="${PALETTE.bodyDetail}" stroke="${PALETTE.bodyStroke}" stroke-width="0.03" data-pin1-marker="true"/>`;
+      }
+    }
+    markup += componentLabel(board, component, rect);
+    markup += `</g>`;
+    bodyParts.push(markup);
+  }
+  layers.push(`<g data-layer="bodies">${bodyParts.join('')}</g>`);
+
+  // 7. Pins (drawn over bodies and holes).
+  const pinParts: string[] = [];
+  for (const component of doc.components) {
+    for (const pin of component.pins) {
+      const c = holeCenter(board, pin.hole);
+      const ref = pinRefOf(component, pin);
+      pinParts.push(
+        `<g data-pin-ref="${escapeXml(ref)}" data-component-id="${escapeXml(component.id)}" data-pin-name="${escapeXml(pin.name)}" data-strip="${pin.hole.strip}" data-position="${pin.hole.position}">` +
+          `<title>${escapeXml(ref)}</title>` +
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_RADIUS}" fill="${PALETTE.pin}" stroke="${PALETTE.pinStroke}" stroke-width="0.055"/>` +
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_INNER_RADIUS}" fill="${PALETTE.hole}" pointer-events="none"/>` +
+          `</g>`,
+      );
+    }
+  }
+  layers.push(`<g data-layer="pins">${pinParts.join('')}</g>`);
+
+  // 8. Optional overlays (omitted entirely when empty).
+  const overlaysMarkup = renderOverlays(doc, overlays);
+  if (overlaysMarkup) layers.push(overlaysMarkup);
+
+  return layers.join('');
+}
+
+/** Complete standalone SVG document for the board, reusing the same layers. */
+export function renderBoardSvg(doc: VerocadDocument, options: BoardSvgOptions): string {
+  const { viewBox, width, height } = options;
+  const viewBoxAttr = `${num(viewBox.x)} ${num(viewBox.y)} ${num(viewBox.width)} ${num(viewBox.height)}`;
+  const background = options.background
+    ? `<rect x="${num(viewBox.x)}" y="${num(viewBox.y)}" width="${num(viewBox.width)}" height="${num(viewBox.height)}" fill="${escapeXml(options.background)}"/>`
+    : '';
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBoxAttr}" width="${num(width)}" height="${num(height)}">` +
+    background +
+    renderBoardContent(doc, options.overlays) +
+    `</svg>`
+  );
+}

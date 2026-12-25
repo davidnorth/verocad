@@ -1,0 +1,274 @@
+import { describe, expect, it } from 'vitest';
+import { createEmptyDocument } from '../model/document';
+import { createDemoDocument } from '../model/demo';
+import type { Component, VerocadDocument } from '../model/types';
+import { PALETTE } from './palette';
+import { bodyLogicalRect, renderBoardContent, renderBoardSvg } from './svg';
+
+function makeDoc(overrides: Partial<VerocadDocument> = {}): VerocadDocument {
+  return { ...createEmptyDocument({ strips: 3, holesPerStrip: 4 }), ...overrides };
+}
+
+/** Slice the markup of one layer group, using the next layer marker as the end. */
+function layerSlice(content: string, name: string): string {
+  const marker = `data-layer="${name}"`;
+  const start = content.indexOf(marker);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const next = content.indexOf('data-layer="', start + marker.length);
+  return next === -1 ? content.slice(start) : content.slice(start, next);
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1;
+}
+
+const component: Component = {
+  id: 'c1',
+  ref: 'R1',
+  kind: { type: 'adhoc' },
+  body: { strip: 0, position: 0, width: 2.5, height: 1.5 },
+  pins: [
+    { name: '1', hole: { strip: 0, position: 0 } },
+    { name: '2', hole: { strip: 0, position: 2 } },
+  ],
+};
+
+describe('SVG board renderer', () => {
+  it('renders a standalone, self-contained SVG with layers back to front', () => {
+    const doc = makeDoc({
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 0, position: 1 }, b: { strip: 2, position: 3 } }],
+      cuts: [{ id: 'k1', strip: 0, centre: 1, extent: 0.5 }],
+    });
+    const svg = renderBoardSvg(doc, {
+      viewBox: { x: -1, y: -1, width: 6, height: 4 },
+      width: 600,
+      height: 400,
+    });
+    expect(
+      svg.startsWith(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 6 4" width="600" height="400">',
+      ),
+    ).toBe(true);
+    expect(svg.endsWith('</svg>')).toBe(true);
+    expect(svg).not.toContain('<style');
+    expect(svg).not.toContain('href=');
+    expect(svg).not.toContain('@import');
+
+    const order = ['board', 'strips', 'holes', 'breaks', 'wires', 'bodies', 'pins'].map(
+      (name) => svg.indexOf(`data-layer="${name}"`),
+    );
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(svg).not.toContain('data-layer="overlays"');
+
+    // Inline palette colours rather than CSS classes for the core layers.
+    expect(svg).toContain(`fill="${PALETTE.boardBase}"`);
+    expect(svg).toContain(`fill="${PALETTE.copper}"`);
+    expect(svg).toContain(`fill="${PALETTE.hole}"`);
+    expect(svg).toContain(`stroke="${PALETTE.break}"`);
+    expect(svg).toContain(`stroke="${PALETTE.wire}"`);
+    expect(svg).toContain(`fill="${PALETTE.pin}"`);
+  });
+
+  it('draws the board base at the geometry extent for both orientations', () => {
+    const horizontal = renderBoardContent(makeDoc());
+    expect(layerSlice(horizontal, 'board')).toContain(
+      '<rect x="-0.5" y="-0.5" width="4" height="3"',
+    );
+    const vertical = renderBoardContent({
+      ...makeDoc(),
+      board: { strips: 3, holesPerStrip: 4, orientation: 'vertical' },
+    });
+    expect(layerSlice(vertical, 'board')).toContain(
+      '<rect x="-0.5" y="-0.5" width="3" height="4"',
+    );
+  });
+
+  it('adds an opaque background rect first when requested', () => {
+    const doc = makeDoc();
+    const svg = renderBoardSvg(doc, {
+      viewBox: { x: -1, y: -1, width: 6, height: 4 },
+      width: 600,
+      height: 400,
+      background: '#ffffff',
+    });
+    const background = '<rect x="-1" y="-1" width="6" height="4" fill="#ffffff"/>';
+    expect(svg).toContain(background);
+    expect(svg.indexOf(background)).toBeLessThan(svg.indexOf('data-layer="board"'));
+  });
+
+  it('draws copper strips with real gaps at cuts while keeping the hole', () => {
+    const doc = makeDoc({
+      board: { strips: 1, holesPerStrip: 5, orientation: 'horizontal' },
+      cuts: [{ id: 'k1', strip: 0, centre: 2, extent: 0.5 }],
+    });
+    const content = renderBoardContent(doc);
+    const strips = layerSlice(content, 'strips');
+    expect(countOccurrences(strips, '<rect')).toBe(2);
+    expect(strips).toContain('data-segment-start="-0.5" data-segment-end="1.5"');
+    expect(strips).toContain('data-segment-start="2.5" data-segment-end="4.5"');
+    expect(strips).not.toContain('data-segment-start="-0.5" data-segment-end="4.5"');
+
+    const holes = layerSlice(content, 'holes');
+    expect(countOccurrences(holes, '<circle')).toBe(5);
+
+    const breaks = layerSlice(content, 'breaks');
+    expect(breaks).toContain('data-cut-id="k1"');
+    expect(countOccurrences(breaks, '<line')).toBe(2);
+  });
+
+  it('draws wires with endpoint markers', () => {
+    const doc = makeDoc({
+      wires: [{ id: 'w1', a: { strip: 0, position: 1 }, b: { strip: 2, position: 3 } }],
+    });
+    const wires = layerSlice(renderBoardContent(doc), 'wires');
+    expect(wires).toContain('data-wire-id="w1"');
+    expect(wires).toContain(
+      `<line x1="1" y1="0" x2="3" y2="2" stroke="${PALETTE.wire}" stroke-width="0.13"`,
+    );
+    expect(countOccurrences(wires, `fill="${PALETTE.wireEndpoint}"`)).toBe(2);
+  });
+
+  it('draws component bodies with labels, pin-1 marker and colour override', () => {
+    const doc = makeDoc({ components: [component] });
+    const bodies = layerSlice(renderBoardContent(doc), 'bodies');
+    expect(bodies).toContain(
+      `<rect x="0" y="0" width="2.5" height="1.5" rx="0.26" fill="${PALETTE.body}"`,
+    );
+    expect(bodies).toContain('data-body-label="true">R1</text>');
+    expect(bodies).toContain('data-pin1-marker="true"');
+
+    const coloured = makeDoc({
+      components: [{ ...component, colour: '#123456' }],
+    });
+    const colouredBodies = layerSlice(renderBoardContent(coloured), 'bodies');
+    expect(colouredBodies).toContain('fill="#123456"');
+    expect(colouredBodies).not.toContain(`fill="${PALETTE.body}"`);
+  });
+
+  it('omits the label and pin-1 marker for a terminal', () => {
+    const terminal: Component = {
+      id: 'c9',
+      ref: 'B+',
+      kind: { type: 'terminal' },
+      body: { strip: -0.4, position: 0.55, width: 0.9, height: 0.9 },
+      pins: [{ name: '1', hole: { strip: 0, position: 1 } }],
+    };
+    const doc = makeDoc({ components: [terminal] });
+    const bodies = layerSlice(renderBoardContent(doc), 'bodies');
+    expect(bodies).not.toContain('data-body-label');
+    expect(bodies).not.toContain('data-pin1-marker');
+    const pins = layerSlice(renderBoardContent(doc), 'pins');
+    expect(pins).toContain('data-pin-ref="B+"');
+  });
+
+  it('draws pins for every pin with escaped pin refs', () => {
+    const doc = makeDoc({
+      components: [{ ...component, ref: 'A&B' }],
+    });
+    const content = renderBoardContent(doc);
+    const pins = layerSlice(content, 'pins');
+    expect(pins).toContain('data-pin-ref="A&amp;B.1"');
+    expect(pins).toContain('data-pin-ref="A&amp;B.2"');
+    expect(pins).toContain('<title>A&amp;B.1</title>');
+    expect(content).not.toContain('data-pin-ref="A&B');
+    expect(countOccurrences(pins, `fill="${PALETTE.pin}"`)).toBe(2);
+  });
+
+  it('rotates bodies and pins rigidly in vertical orientation via geometry', () => {
+    const rotatedComponent: Component = {
+      id: 'c1',
+      ref: 'R1',
+      kind: { type: 'adhoc' },
+      body: { strip: 1, position: 2, width: 3, height: 1 },
+      pins: [{ name: '1', hole: { strip: 1, position: 5 } }],
+    };
+    const base = createEmptyDocument({ strips: 4, holesPerStrip: 6 });
+    const hDoc: VerocadDocument = { ...base, components: [rotatedComponent] };
+    const vDoc: VerocadDocument = {
+      ...base,
+      board: { strips: 4, holesPerStrip: 6, orientation: 'vertical' },
+      components: [rotatedComponent],
+    };
+    const hBodies = layerSlice(renderBoardContent(hDoc), 'bodies');
+    const hPins = layerSlice(renderBoardContent(hDoc), 'pins');
+    expect(hBodies).toContain('<rect x="2" y="1" width="3" height="1"');
+    expect(hPins).toContain('<circle cx="5" cy="1" r="0.28"');
+
+    const vBodies = layerSlice(renderBoardContent(vDoc), 'bodies');
+    const vPins = layerSlice(renderBoardContent(vDoc), 'pins');
+    expect(vBodies).toContain('<rect x="1" y="2" width="1" height="3"');
+    expect(vPins).toContain('<circle cx="2" cy="5" r="0.28"');
+
+    expect(bodyLogicalRect(hDoc.board, rotatedComponent.body)).toEqual({
+      x: 2,
+      y: 1,
+      w: 3,
+      h: 1,
+    });
+    expect(bodyLogicalRect(vDoc.board, rotatedComponent.body)).toEqual({
+      x: 1,
+      y: 2,
+      w: 1,
+      h: 3,
+    });
+  });
+
+  it('renders overlay hooks only when supplied', () => {
+    const doc = makeDoc({
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 1, position: 1 }, b: { strip: 2, position: 3 } }],
+      cuts: [{ id: 'k1', strip: 0, centre: 1, extent: 0.5 }],
+    });
+
+    expect(renderBoardContent(doc)).not.toContain('data-layer="overlays"');
+    expect(renderBoardContent(doc, {})).not.toContain('data-layer="overlays"');
+    expect(
+      renderBoardContent(doc, {
+        highlightHoles: new Set(),
+        highlightPins: new Set(),
+        highlightWires: new Set(),
+        selected: null,
+      }),
+    ).not.toContain('data-layer="overlays"');
+
+    const content = renderBoardContent(doc, {
+      highlightHoles: new Set(['0,1']),
+      highlightPins: new Set(['R1.1']),
+      highlightWires: new Set(['w1']),
+      shortHoles: new Set(['1,2']),
+      shortWires: new Set(['w1']),
+      selected: { kind: 'component', id: 'c1' },
+    });
+    const overlaysStart = content.indexOf('data-layer="overlays"');
+    expect(overlaysStart).toBeGreaterThan(content.indexOf('data-layer="pins"'));
+    expect(overlaysStart).toBeGreaterThan(content.indexOf('data-layer="bodies"'));
+    const overlays = content.slice(overlaysStart);
+    expect(overlays).toContain('pointer-events="none"');
+    expect(overlays).toContain('data-highlight-hole="0,1"');
+    expect(overlays).toContain('data-highlight-pin="R1.1"');
+    expect(overlays).toContain('data-highlight-wire="w1"');
+    expect(overlays).toContain('data-short-hole="1,2"');
+    expect(overlays).toContain('data-short-wire="w1"');
+    expect(overlays).toContain('data-selected-component="c1"');
+    expect(overlays).toContain(`stroke="${PALETTE.selection}"`);
+
+    const wireSelected = renderBoardContent(doc, { selected: { kind: 'wire', id: 'w1' } });
+    expect(wireSelected).toContain('data-selected-wire="w1"');
+    const cutSelected = renderBoardContent(doc, { selected: { kind: 'cut', id: 'k1' } });
+    expect(cutSelected).toContain('data-selected-cut="k1"');
+  });
+
+  it('renders the demo fixture with every layer and no overlays', () => {
+    const content = renderBoardContent(createDemoDocument());
+    for (const name of ['board', 'strips', 'holes', 'breaks', 'wires', 'bodies', 'pins']) {
+      expect(content).toContain(`data-layer="${name}"`);
+    }
+    expect(content).not.toContain('data-layer="overlays"');
+    expect(content).toContain('data-component-id="c8"');
+    expect(content).toContain('fill="#d97706"');
+    expect(countOccurrences(content, 'data-cut-id=')).toBe(5);
+    expect(countOccurrences(content, 'data-wire-id=')).toBe(6);
+  });
+});
