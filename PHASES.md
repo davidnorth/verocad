@@ -115,10 +115,10 @@ These decisions span phases. Follow them unless a phase brief explicitly says ot
 - IDs are short unique strings; never reused.
 - Store in `src/store/` is plain TypeScript: `{ doc, ui, history }`. Every document edit
   goes through one commit path that pushes the previous doc onto undo, clears redo, and
-  caps history (100 entries). UI state (mode, tool, selection, hover, viewport, active net)
+  caps history (100 entries). UI state (tool, selection, hover, viewport, active net)
   is never in history and never persisted. A drag gesture is a single commit on
   pointer-up; Esc cancels without committing.
-- Undo/redo covers every document edit in both modes.
+- Undo/redo covers every document edit, including net edits.
 
 ### Rendering and colours
 

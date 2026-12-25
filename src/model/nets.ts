@@ -225,7 +225,7 @@ export function movePinBetweenNets(
   };
 }
 
-/** Result of resolving a click on a pin in Nets mode. */
+/** Result of resolving a click on a pin while assigning pins. */
 export type PinClickResolution =
   | { type: 'no-active-net' }
   | {
@@ -251,7 +251,7 @@ export type PinClickResolution =
   | { type: 'error'; error: string };
 
 /**
- * Pure click-to-assign resolution for Nets mode:
+ * Pure click-to-assign resolution for pin assignment:
  * - no active net → hint;
  * - pin unassigned → append to the active net;
  * - pin already on the active net → remove it;

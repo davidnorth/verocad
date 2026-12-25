@@ -1,110 +1,121 @@
 import { describe, expect, it } from 'vitest';
 import { resolveShortcut, type ShortcutContext } from './shortcuts';
 
-const layout = (tool: ShortcutContext['tool'] = 'select'): ShortcutContext => ({
+const context = (tool: ShortcutContext['tool'] = 'select'): ShortcutContext => ({
   editing: false,
-  mode: 'layout',
   tool,
 });
 
-const nets: ShortcutContext = {
-  editing: false,
-  mode: 'nets',
-  tool: 'select',
-};
+const assign: ShortcutContext = context('assign');
 
 describe('shortcut mapping', () => {
-  it('maps tool letters (both cases) in layout mode', () => {
-    expect(resolveShortcut({ key: 'v' }, layout('break'))).toEqual({
+  it('maps tool letters (both cases)', () => {
+    expect(resolveShortcut({ key: 'v' }, context('break'))).toEqual({
       type: 'tool',
       tool: 'select',
     });
-    expect(resolveShortcut({ key: 'V' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'V' }, context())).toEqual({
       type: 'tool',
       tool: 'select',
     });
-    expect(resolveShortcut({ key: 'a' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'a' }, context())).toEqual({
       type: 'tool',
       tool: 'adhoc',
     });
-    expect(resolveShortcut({ key: 'A' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'A' }, context())).toEqual({
       type: 'tool',
       tool: 'adhoc',
     });
-    expect(resolveShortcut({ key: 'w' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'w' }, context())).toEqual({
       type: 'tool',
       tool: 'wire',
     });
-    expect(resolveShortcut({ key: 'B' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'B' }, context())).toEqual({
       type: 'tool',
       tool: 'break',
     });
   });
 
   it('maps R rotate, Delete/Backspace delete and Escape cancel', () => {
-    expect(resolveShortcut({ key: 'r' }, layout())).toEqual({ type: 'rotate' });
-    expect(resolveShortcut({ key: 'R' }, layout())).toEqual({ type: 'rotate' });
-    expect(resolveShortcut({ key: 'Delete' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'r' }, context())).toEqual({ type: 'rotate' });
+    expect(resolveShortcut({ key: 'R' }, context())).toEqual({ type: 'rotate' });
+    expect(resolveShortcut({ key: 'Delete' }, context())).toEqual({
       type: 'delete',
     });
-    expect(resolveShortcut({ key: 'Backspace' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'Backspace' }, context())).toEqual({
       type: 'delete',
     });
-    expect(resolveShortcut({ key: 'Escape' }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'Escape' }, context())).toEqual({
       type: 'cancel',
     });
   });
 
-  it('maps undo/redo in both modes and ignores other modified keys', () => {
-    expect(resolveShortcut({ key: 'z', mod: true }, layout())).toEqual({
+  it('maps undo/redo and ignores other modified keys', () => {
+    expect(resolveShortcut({ key: 'z', mod: true }, context())).toEqual({
       type: 'undo',
     });
     expect(
-      resolveShortcut({ key: 'z', mod: true, shift: true }, nets),
+      resolveShortcut({ key: 'z', mod: true, shift: true }, assign),
     ).toEqual({ type: 'redo' });
-    expect(resolveShortcut({ key: 'Z', mod: true }, nets)).toEqual({
+    expect(resolveShortcut({ key: 'Z', mod: true }, assign)).toEqual({
       type: 'undo',
     });
-    expect(resolveShortcut({ key: 'y', mod: true }, layout())).toEqual({
+    expect(resolveShortcut({ key: 'y', mod: true }, context())).toEqual({
       type: 'redo',
     });
-    expect(resolveShortcut({ key: 'v', mod: true }, layout())).toBeNull();
-    expect(resolveShortcut({ key: 'r', mod: true }, layout())).toBeNull();
-    expect(resolveShortcut({ key: 'b', alt: true }, layout())).toBeNull();
-    expect(resolveShortcut({ key: 'Escape' }, nets)).toEqual({ type: 'cancel' });
+    expect(resolveShortcut({ key: 'v', mod: true }, context())).toBeNull();
+    expect(resolveShortcut({ key: 'r', mod: true }, context())).toBeNull();
+    expect(resolveShortcut({ key: 'b', alt: true }, context())).toBeNull();
+    expect(resolveShortcut({ key: 'Escape' }, assign)).toEqual({ type: 'cancel' });
   });
 
-  it('restricts layout-only commands while in Nets mode', () => {
-    for (const key of ['v', 'a', 'w', 'b', 'r', 'Delete', 'Backspace', 'Enter']) {
-      expect(resolveShortcut({ key }, nets)).toBeNull();
+  it('lets tool letters leave pin assignment but blocks edit commands while assigning', () => {
+    expect(resolveShortcut({ key: 'v' }, assign)).toEqual({
+      type: 'tool',
+      tool: 'select',
+    });
+    expect(resolveShortcut({ key: 'a' }, assign)).toEqual({
+      type: 'tool',
+      tool: 'adhoc',
+    });
+    expect(resolveShortcut({ key: 'w' }, assign)).toEqual({
+      type: 'tool',
+      tool: 'wire',
+    });
+    expect(resolveShortcut({ key: 'b' }, assign)).toEqual({
+      type: 'tool',
+      tool: 'break',
+    });
+    for (const key of ['r', 'Delete', 'Backspace', 'Enter']) {
+      expect(resolveShortcut({ key }, assign)).toBeNull();
     }
   });
 
-  it('opens shortcut help with ? in both modes but not while editing', () => {
-    expect(resolveShortcut({ key: '?', shift: true }, layout())).toEqual({
+  it('opens shortcut help with ? everywhere but not while editing', () => {
+    expect(resolveShortcut({ key: '?', shift: true }, context())).toEqual({
       type: 'help',
     });
-    expect(resolveShortcut({ key: '?' }, nets)).toEqual({ type: 'help' });
+    expect(resolveShortcut({ key: '?' }, assign)).toEqual({ type: 'help' });
     expect(
       resolveShortcut(
         { key: '?', shift: true },
-        { editing: true, mode: 'layout', tool: 'select' },
+        { editing: true, tool: 'select' },
       ),
     ).toBeNull();
   });
 
   it('handles ad-hoc Enter finish and Backspace remove-last-pin', () => {
-    expect(resolveShortcut({ key: 'Enter' }, layout('adhoc'))).toEqual({
+    expect(resolveShortcut({ key: 'Enter' }, context('adhoc'))).toEqual({
       type: 'finish-adhoc',
     });
-    expect(resolveShortcut({ key: 'Backspace' }, layout('adhoc'))).toEqual({
+    expect(resolveShortcut({ key: 'Backspace' }, context('adhoc'))).toEqual({
       type: 'adhoc-backspace',
     });
-    expect(resolveShortcut({ key: 'Enter' }, layout('wire'))).toBeNull();
+    expect(resolveShortcut({ key: 'Enter' }, context('wire'))).toBeNull();
   });
 
   it('ignores shortcuts while editing inputs except Escape to blur', () => {
-    const editing: ShortcutContext = { editing: true, mode: 'layout', tool: 'adhoc' };
+    const editing: ShortcutContext = { editing: true, tool: 'adhoc' };
     expect(resolveShortcut({ key: 'Escape' }, editing)).toEqual({
       type: 'blur-input',
     });
@@ -114,7 +125,7 @@ describe('shortcut mapping', () => {
   });
 
   it('returns null for unhandled keys', () => {
-    expect(resolveShortcut({ key: 'q' }, layout())).toBeNull();
-    expect(resolveShortcut({ key: 'F5' }, layout())).toBeNull();
+    expect(resolveShortcut({ key: 'q' }, context())).toBeNull();
+    expect(resolveShortcut({ key: 'F5' }, context())).toBeNull();
   });
 });

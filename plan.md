@@ -123,28 +123,31 @@ A pure function, independent of the UI and unit-tested with Vitest:
   shorts highlighted red.
 - Zoom to fit the board on open and on demand; pan and zoom.
 
-### Modes
-Two top-level modes; the sidebar and click behaviour swap.
+### Sidebars
+The left sidebar is always the layout workspace; the right sidebar always shows nets
+and warnings so status stays visible while editing the layout.
 
-**Layout mode**
-- Palette: library parts, terminal, ad-hoc pins, wire, break.
+**Layout (left sidebar)**
+- Board size/orientation, palette: library parts, terminal, ad-hoc pins, wire, break.
 - Place by clicking holes; select; drag to move; rotate 90°; delete.
 - Components list: references, rename, edit pin names, colour, delete.
 - Wire: click start hole, click end hole (same column on horizontal strips).
-- Break: click a hole; dragging down a column cuts each hole it passes.
+- Break: click a hole; dragging down a column toggles each hole it passes.
 
-**Nets mode**
-- Sidebar is the Net list: create, rename, delete nets; per-net pin list and status
-  badge (fulfilled / open / shorted).
-- Select a net, click a pin on the board to add it; click again to remove it. Clicking
-  a pin already on another net prompts to move it.
-- Hovering a pin in the Net list highlights it on the board, and hovering a pin on the
-  board highlights its row in the list.
-- Clicking only edits net membership — nothing can be moved or deleted here.
-- Warnings listed per net and globally.
+**Nets (right sidebar)**
+- Net list: create, rename, delete nets; per-net pin list and status
+  badge (fulfilled / open / shorted), refreshed live as the layout changes.
+- Selecting a net arms pin assignment automatically; click pins on the board to
+  add/remove them (the **Assign pins** / **Done assigning** button can also re-arm or
+  leave assignment). Clicking a pin already on another net prompts to move it. Hovering
+  a pin in the list highlights it on the board, and hovering a pin on the board
+  highlights its row in the list.
+- While assigning pins only net membership changes; tool shortcuts or Esc return to
+  layout editing.
+- Warnings listed per net and globally in the right sidebar.
 
 ### Undo/redo
-- Covers every edit in both modes; solid. In-memory for the session, not persisted.
+- Covers every edit; solid. In-memory for the session, not persisted.
 
 ## Export
 
@@ -163,11 +166,11 @@ Two top-level modes; the sidebar and click behaviour swap.
 
 ### v1
 - Board dimensions, orientation toggle (rotates design), zoom to fit, pan/zoom.
-- Layout mode: library (DIP-N, 1×N/2×N headers, TO-92), terminal, ad-hoc pins,
+- Layout sidebar: library (DIP-N, 1×N/2×N headers, TO-92), terminal, ad-hoc pins,
   straight wires, at-hole breaks + drag-a-column, move/rotate/delete, rename/colour,
   undo/redo.
-- Nets mode: net list, click-to-assign, cross-highlight, fulfilled/open/shorted,
-  warnings, red highlight of offending copper.
+- Nets right sidebar: net list always visible with live status, assign-pins tool,
+  cross-highlight, fulfilled/open/shorted, warnings, red highlight of offending copper.
 - Continuity probe on hover.
 - JSON save/load, autosave, true-scale PNG export.
 - Solver unit tests.

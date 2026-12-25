@@ -138,7 +138,7 @@ describe('net store actions', () => {
   });
 });
 
-describe('clickPinAction (Nets mode click-to-assign)', () => {
+describe('clickPinAction (pin assignment click-to-assign)', () => {
   it('shows a hint and changes nothing when no net is active', () => {
     const store = storeWithNets();
     const outcome = clickPinAction(store, 'R1.1', () => true);

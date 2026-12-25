@@ -1,4 +1,4 @@
-import type { Mode, Tool } from './store';
+import type { Tool } from './store';
 
 /**
  * Pure keyboard shortcut mapping for the app.
@@ -10,11 +10,12 @@ import type { Mode, Tool } from './store';
  * Rules:
  * - While typing in an input / textarea / select / contentEditable, only
  *   Escape is handled (it blurs the field); every other shortcut is ignored.
- * - Undo/redo work in both modes; Escape cancels/returns to Select in Layout.
- * - `?` opens the shortcut help in both modes.
- * - Layout tool shortcuts: V Select, A Ad-hoc, W Wire, B Break.
+ * - Undo/redo and `?` help work everywhere; Escape cancels/returns to Select.
+ * - Tool shortcuts: V Select, A Ad-hoc, W Wire, B Break.
  * - Layout actions: R rotate, Delete/Backspace delete selection; in the
  *   ad-hoc tool Enter finishes and Backspace removes the last draft pin.
+ * - While the net pin-assignment tool is active, tool letters switch back to a
+ *   layout tool but rotate/delete/ad-hoc editing commands are ignored.
  * - Modifier combinations other than undo/redo are ignored.
  */
 
@@ -27,7 +28,6 @@ export interface ShortcutKey {
 
 export interface ShortcutContext {
   editing: boolean;
-  mode: Mode;
   tool: Tool;
 }
 
@@ -65,7 +65,14 @@ export function resolveShortcut(
 
   if (input.key === 'Escape') return { type: 'cancel' };
   if (input.key === '?') return { type: 'help' };
-  if (context.mode !== 'layout') return null;
+
+  if (context.tool === 'assign') {
+    if (key === 'v') return { type: 'tool', tool: 'select' };
+    if (key === 'a') return { type: 'tool', tool: 'adhoc' };
+    if (key === 'w') return { type: 'tool', tool: 'wire' };
+    if (key === 'b') return { type: 'tool', tool: 'break' };
+    return null;
+  }
 
   if (context.tool === 'adhoc') {
     if (input.key === 'Enter') return { type: 'finish-adhoc' };

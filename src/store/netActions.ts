@@ -12,9 +12,9 @@ import type { Store } from './store';
 
 /**
  * Net editing actions applied through the store's single commit path, so every
- * change is undoable/redoable in both modes. Each action reports a user-facing
- * message on failure (via ui.message) and leaves the document/history untouched
- * on errors and no-ops.
+ * change is undoable/redoable. Each action reports a user-facing message on
+ * failure (via ui.message) and leaves the document/history untouched on errors
+ * and no-ops.
  */
 
 export interface NetActionOutcome {
@@ -136,8 +136,8 @@ export interface PinClickOutcome {
 }
 
 /**
- * Handle one click on a board pin in Nets mode. A pin on another net asks for
- * confirmation through `confirmMove`; accepting performs one move edit.
+ * Handle one click on a board pin while assigning pins. A pin on another net
+ * asks for confirmation through `confirmMove`; accepting performs one move edit.
  */
 export function clickPinAction(
   store: Store,

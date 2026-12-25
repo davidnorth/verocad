@@ -62,7 +62,6 @@ import { deleteCut, isHoleCut, toggleCuts } from '../model/cuts';
 import {
   createStore,
   type AppState,
-  type Mode,
   type Selection,
   type Store,
   type Tool,
@@ -127,10 +126,6 @@ function shellMarkup(): string {
     <div class="app-shell">
       <header class="topbar">
         <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Verocad</div>
-        <nav class="mode-tabs" role="tablist" aria-label="Mode">
-          <button type="button" class="mode-tab" id="mode-layout" data-mode="layout" role="tab" aria-selected="true" aria-controls="mode-panel">Layout</button>
-          <button type="button" class="mode-tab" id="mode-nets" data-mode="nets" role="tab" aria-selected="false" aria-controls="mode-panel">Nets</button>
-        </nav>
         <div class="topbar-spacer"></div>
         <span class="board-summary" id="board-summary"></span>
         <button type="button" class="btn" id="new-button" title="Start a new empty board (asks for confirmation)">New</button>
@@ -162,13 +157,16 @@ function shellMarkup(): string {
             </form>
             <p class="panel-hint">Ranges: 1–100 strips × 1–200 holes. Shrinking is refused if it would cut off placed content.</p>
           </section>
-          <div class="mode-panels" id="mode-panel" role="tabpanel" aria-labelledby="mode-layout" aria-live="polite"></div>
+          <div class="sidebar-panels" id="layout-panel" aria-live="polite"></div>
         </aside>
         <main class="canvas-area" id="canvas-area">
           <svg id="board-svg" class="board-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Stripboard"></svg>
           <div class="canvas-hint" aria-hidden="true">Scroll to zoom · Drag background to pan</div>
           <div class="status-message" id="status-message" role="status" aria-live="polite" hidden></div>
         </main>
+        <aside class="sidebar sidebar-right" aria-label="Nets and warnings sidebar">
+          <div class="sidebar-panels" id="nets-sidebar" aria-live="polite"></div>
+        </aside>
       </div>
     </div>
     <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-dialog-title">
@@ -197,7 +195,7 @@ function shellMarkup(): string {
           <section class="help-section">
             <h3 class="help-heading">General</h3>
             <dl class="help-list">
-              <div><dt><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></dt><dd>Undo (both modes)</dd></div>
+              <div><dt><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></dt><dd>Undo</dd></div>
               <div><dt><kbd>⇧⌘/Ctrl</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></dt><dd>Redo</dd></div>
               <div><dt><kbd>Esc</kbd></dt><dd>Cancel a gesture or return to Select</dd></div>
               <div><dt><kbd>?</kbd></dt><dd>Open this shortcut help</dd></div>
@@ -205,22 +203,23 @@ function shellMarkup(): string {
             </dl>
           </section>
           <section class="help-section">
-            <h3 class="help-heading">Layout mode</h3>
+            <h3 class="help-heading">Layout</h3>
             <dl class="help-list">
               <div><dt><kbd>V</kbd></dt><dd>Select tool</dd></div>
               <div><dt><kbd>A</kbd></dt><dd>Ad-hoc part: click pins, Enter finishes, Backspace removes last</dd></div>
               <div><dt><kbd>W</kbd></dt><dd>Wire tool: click start and end holes in one column</dd></div>
-              <div><dt><kbd>B</kbd></dt><dd>Break tool: click a hole, or drag to cut every hole entered</dd></div>
+              <div><dt><kbd>B</kbd></dt><dd>Break tool: click a hole, or drag to toggle every hole entered</dd></div>
               <div><dt><kbd>R</kbd></dt><dd>Rotate the selected component 90° about pin 1</dd></div>
               <div><dt><kbd>Delete</kbd> / <kbd>Backspace</kbd></dt><dd>Delete the selected component, wire or break</dd></div>
             </dl>
           </section>
           <section class="help-section">
-            <h3 class="help-heading">Nets mode</h3>
+            <h3 class="help-heading">Nets sidebar</h3>
             <dl class="help-list">
-              <div><dt>Click a pin</dt><dd>Add or remove it from the active net (confirm to move)</dd></div>
+              <div><dt>Assign pins</dt><dd>Select a net, then click pins on the board to add or remove them (confirm to move). Assign pins / Done assigning or Esc returns to layout editing</dd></div>
               <div><dt>Hover a pin</dt><dd>Probe its whole physical net on the board</dd></div>
               <div><dt>Hover a warning</dt><dd>Highlight the offending pin, wire or copper</dd></div>
+              <div><dt>Status badges</dt><dd>Update live as you edit the layout, with the Nets panel always visible on the right</dd></div>
             </dl>
           </section>
         </div>
@@ -268,7 +267,7 @@ interface PanGesture {
   lastY: number;
   travel: number;
   moved: boolean;
-  /** True for a plain click on the background in Layout/Select mode. */
+  /** True for a plain click on the background in Select mode. */
   clearSelectionOnClick: boolean;
 }
 
@@ -307,8 +306,8 @@ export function createApp(
 
   const svg = query<SVGSVGElement>(root, '#board-svg');
   const canvasArea = query<HTMLElement>(root, '#canvas-area');
-  const modePanel = query<HTMLElement>(root, '#mode-panel');
-  const boardPanel = query<HTMLElement>(root, '#board-panel');
+  const layoutPanel = query<HTMLElement>(root, '#layout-panel');
+  const netsSidebar = query<HTMLElement>(root, '#nets-sidebar');
   const boardSummary = query<HTMLElement>(root, '#board-summary');
   const orientationButton = query<HTMLButtonElement>(root, '#orientation-toggle');
   const fitButton = query<HTMLButtonElement>(root, '#fit-button');
@@ -336,7 +335,6 @@ export function createApp(
   const stripsInput = query<HTMLInputElement>(root, '#board-strips');
   const holesInput = query<HTMLInputElement>(root, '#board-holes');
   const statusMessage = query<HTMLElement>(root, '#status-message');
-  const modeButtons = [...root.querySelectorAll<HTMLButtonElement>('.mode-tab')];
 
   const store = createStore(initialDoc);
   if (options.initialMessage) {
@@ -673,18 +671,18 @@ export function createApp(
     `;
   }
 
-  function layoutPanelMarkup(state: AppState, check: CheckResult): string {
+  function layoutPanelMarkup(state: AppState): string {
     return (
       toolsPanelMarkup(state.ui) +
       selectionPanelMarkup(state.doc, state.ui.selection) +
-      componentsPanelMarkup(state.doc, state.ui.selection) +
-      warningsPanelMarkup(state.doc, check)
+      componentsPanelMarkup(state.doc, state.ui.selection)
     );
   }
 
   function netGuidanceMarkup(
     doc: VerocadDocument,
     activeNetId: string | null,
+    assigning: boolean,
   ): { html: string; hasActive: boolean } {
     const activeNet = activeNetId
       ? doc.nets.find((net) => net.id === activeNetId) ?? null
@@ -692,7 +690,9 @@ export function createApp(
     if (activeNet) {
       return {
         hasActive: true,
-        html: `Active net: <strong>${escapeHtml(activeNet.name)}</strong>. Click a pin on the board to add or remove it. Clicking a pin on another net asks before moving it.`,
+        html: assigning
+          ? `Active net: <strong>${escapeHtml(activeNet.name)}</strong>. Click a pin on the board to add or remove it. Clicking a pin on another net asks before moving it.`
+          : `Active net: <strong>${escapeHtml(activeNet.name)}</strong>. Click <strong>Assign pins</strong>, then click pins on the board to add or remove them.`,
       };
     }
     if (doc.nets.length === 0) {
@@ -703,14 +703,19 @@ export function createApp(
     }
     return {
       hasActive: false,
-      html: 'Select a net above, then click pins on the board to assign them.',
+      html: 'Select a net above to start assigning pins by clicking them on the board.',
     };
   }
 
   function netsPanelMarkup(state: AppState, check: CheckResult): string {
     const { doc, ui } = state;
     const netNames = netNameMap(doc);
-    const guidance = netGuidanceMarkup(doc, ui.activeNetId);
+    const activeNetId =
+      ui.activeNetId && doc.nets.some((net) => net.id === ui.activeNetId)
+        ? ui.activeNetId
+        : null;
+    const assigning = ui.tool === 'assign';
+    const guidance = netGuidanceMarkup(doc, activeNetId, assigning);
     const items = doc.nets
       .map((net) => {
         const active = net.id === ui.activeNetId;
@@ -762,47 +767,63 @@ export function createApp(
         ? `<p class="panel-copy">No nets yet. Click <strong>New net</strong> to define your first expected connection, then click pins on the board to assign them.</p>`
         : `<ul class="net-list">${items}</ul>`;
     return `
-      <section class="panel">
+      <section class="panel nets-panel">
         <div class="panel-heading-row">
           <h2 class="panel-title">Nets <span class="panel-count">${doc.nets.length}</span></h2>
           <button type="button" class="btn btn-small btn-primary" data-action="new-net" title="Create a new net and make it active">New net</button>
         </div>
         <p class="net-guidance${guidance.hasActive ? ' is-active-net' : ''}" data-net-guidance="true">${guidance.html}</p>
+        <div class="net-assign-row">
+          <button type="button" class="btn btn-small net-assign-btn${assigning ? ' is-active' : ''}" data-action="toggle-assign" aria-pressed="${assigning ? 'true' : 'false'}" title="${assigning ? 'Stop assigning pins and return to Select' : 'Click pins on the board to add them to the active net'}"${activeNetId === null ? ' disabled' : ''}>${assigning ? 'Done assigning' : 'Assign pins'}</button>
+        </div>
         ${listMarkup}
-        <p class="panel-hint">Nets mode only edits net membership; switch back to Layout to move components, wires or breaks. Hover a pin in this list or on the board to probe it.</p>
+        <p class="panel-hint">Net statuses update live while you edit the layout. Hover a pin in this list or on the board to probe it.</p>
       </section>
       ${warningsPanelMarkup(doc, check)}
     `;
   }
 
-  /** Update active-net, guidance and hover/focus classes without rebuilding the sidebar. */
+  /** Update active-net, assignment, guidance and hover/focus classes without rebuilding the sidebar. */
   function syncSidebar(state: AppState): void {
     const { doc, ui } = state;
-    if (ui.mode === 'nets') {
-      const activeId =
-        ui.activeNetId && doc.nets.some((net) => net.id === ui.activeNetId)
-          ? ui.activeNetId
-          : null;
-      for (const item of modePanel.querySelectorAll<HTMLElement>('[data-net-item]')) {
-        const active = item.dataset.netItem === activeId;
-        item.classList.toggle('is-active', active);
-        const select = item.querySelector<HTMLButtonElement>('[data-action="select-net"]');
-        if (select) select.setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
-      for (const row of modePanel.querySelectorAll<HTMLElement>('[data-net-pin]')) {
-        row.classList.toggle(
-          'is-pin-hover',
-          ui.hoverPinRef !== null && row.dataset.netPin === ui.hoverPinRef,
-        );
-      }
-      const guidance = modePanel.querySelector<HTMLElement>('[data-net-guidance]');
-      if (guidance) {
-        const content = netGuidanceMarkup(doc, activeId);
-        guidance.innerHTML = content.html;
-        guidance.classList.toggle('is-active-net', content.hasActive);
-      }
+    const activeId =
+      ui.activeNetId && doc.nets.some((net) => net.id === ui.activeNetId)
+        ? ui.activeNetId
+        : null;
+    const assigning = ui.tool === 'assign';
+    for (const item of netsSidebar.querySelectorAll<HTMLElement>('[data-net-item]')) {
+      const active = item.dataset.netItem === activeId;
+      item.classList.toggle('is-active', active);
+      const select = item.querySelector<HTMLButtonElement>('[data-action="select-net"]');
+      if (select) select.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
-    for (const row of modePanel.querySelectorAll<HTMLElement>('[data-warning-key]')) {
+    for (const row of netsSidebar.querySelectorAll<HTMLElement>('[data-net-pin]')) {
+      row.classList.toggle(
+        'is-pin-hover',
+        ui.hoverPinRef !== null && row.dataset.netPin === ui.hoverPinRef,
+      );
+    }
+    const guidance = netsSidebar.querySelector<HTMLElement>('[data-net-guidance]');
+    if (guidance) {
+      const content = netGuidanceMarkup(doc, activeId, assigning);
+      guidance.innerHTML = content.html;
+      guidance.classList.toggle('is-active-net', content.hasActive);
+    }
+    const assignButton = netsSidebar.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-assign"]',
+    );
+    if (assignButton) {
+      assignButton.textContent = assigning ? 'Done assigning' : 'Assign pins';
+      assignButton.setAttribute('aria-pressed', assigning ? 'true' : 'false');
+      assignButton.classList.toggle('is-active', assigning);
+      assignButton.disabled = activeId === null;
+      assignButton.title = assigning
+        ? 'Stop assigning pins and return to Select'
+        : activeId === null
+          ? 'Select a net first'
+          : 'Click pins on the board to add them to the active net';
+    }
+    for (const row of netsSidebar.querySelectorAll<HTMLElement>('[data-warning-key]')) {
       const key = row.dataset.warningKey ?? '';
       row.classList.toggle(
         'is-warning-hover',
@@ -817,7 +838,7 @@ export function createApp(
 
   function computeGhost(state: AppState): GhostPreview | null {
     const { doc, ui } = state;
-    if (ui.mode !== 'layout') return null;
+    if (ui.tool === 'assign') return null;
     if (ui.drag) {
       const component = doc.components.find((item) => item.id === ui.drag!.componentId);
       if (!component) return null;
@@ -851,7 +872,7 @@ export function createApp(
 
   function computeWirePreview(state: AppState): WirePreviewState | null {
     const { doc, ui } = state;
-    if (ui.mode !== 'layout' || ui.tool !== 'wire' || !ui.wireStart) return null;
+    if (ui.tool !== 'wire' || !ui.wireStart) return null;
     const a = ui.wireStart;
     if (ui.hover) {
       const b = ui.hover.hole;
@@ -865,7 +886,7 @@ export function createApp(
 
   function breakPreviewHoles(state: AppState): HoleRef[] | null {
     const { ui } = state;
-    if (ui.mode !== 'layout' || ui.tool !== 'break') return null;
+    if (ui.tool !== 'break') return null;
     if (ui.breakDrag) return ui.breakDrag;
     if (ui.hover) return [ui.hover.hole];
     return null;
@@ -893,7 +914,7 @@ export function createApp(
     const wirePreview = computeWirePreview(state);
     const breakPreview = computeBreakPreview(state);
     const breakRemovePreview = computeBreakRemovePreview(state);
-    const selected = ui.mode === 'layout' ? ui.selection : null;
+    const selected = ui.tool === 'assign' ? null : ui.selection;
 
     const highlightHoles = new Set<string>();
     const highlightPins = new Set<PinRef>();
@@ -945,7 +966,6 @@ export function createApp(
 
   function overlaySignature(ui: UIState): string {
     return JSON.stringify({
-      mode: ui.mode,
       selection: ui.selection,
       drag: ui.drag,
       hover: ui.hover,
@@ -964,8 +984,9 @@ export function createApp(
   // Render bookkeeping so pan/zoom do not rebuild the SVG content or sidebar.
   let renderedDoc: VerocadDocument | null = null;
   let renderedOverlayKey: string | null = null;
-  let renderedSidebarKey: string | null = null;
-  let renderedSidebarDoc: VerocadDocument | null = null;
+  let renderedLayoutKey: string | null = null;
+  let renderedLayoutDoc: VerocadDocument | null = null;
+  let renderedNetsDoc: VerocadDocument | null = null;
   let renderedMessage: string | null | undefined = undefined;
   let renderedToolClass = '';
 
@@ -1014,38 +1035,28 @@ export function createApp(
 
     undoButton.disabled = history.past.length === 0;
     redoButton.disabled = history.future.length === 0;
-    boardPanel.hidden = ui.mode !== 'layout';
 
-    const sidebarKey = [
-      ui.mode,
+    const layoutKey = [
       ui.tool,
       ui.selection ? `${ui.selection.kind}:${ui.selection.id}` : '',
       ui.adhocDraft.length,
       ui.wireStart ? `${ui.wireStart.strip},${ui.wireStart.position}` : '',
       ui.breakDrag ? `b${ui.breakDrag.length}` : '',
     ].join('|');
-    if (renderedSidebarKey !== sidebarKey || renderedSidebarDoc !== doc) {
-      renderedSidebarKey = sidebarKey;
-      renderedSidebarDoc = doc;
-      for (const button of modeButtons) {
-        const active = button.dataset.mode === ui.mode;
-        button.setAttribute('aria-selected', active ? 'true' : 'false');
-        button.classList.toggle('is-active', active);
-      }
-      modePanel.setAttribute(
-        'aria-labelledby',
-        ui.mode === 'layout' ? 'mode-layout' : 'mode-nets',
-      );
-      modePanel.innerHTML =
-        ui.mode === 'layout'
-          ? layoutPanelMarkup(state, check)
-          : netsPanelMarkup(state, check);
+    if (renderedLayoutKey !== layoutKey || renderedLayoutDoc !== doc) {
+      renderedLayoutKey = layoutKey;
+      renderedLayoutDoc = doc;
+      layoutPanel.innerHTML = layoutPanelMarkup(state);
+    }
+    if (renderedNetsDoc !== doc) {
+      renderedNetsDoc = doc;
+      netsSidebar.innerHTML = netsPanelMarkup(state, check);
     }
     syncSidebar(state);
 
     const toolClass =
-      ui.mode !== 'layout'
-        ? 'tool-nets'
+      ui.tool === 'assign'
+        ? 'tool-assign'
         : ui.tool === 'select'
           ? 'tool-select'
           : ui.tool === 'wire'
@@ -1118,7 +1129,7 @@ export function createApp(
 
   function finishAdhocPart(): void {
     const { doc, ui } = store.getState();
-    if (ui.mode !== 'layout' || ui.tool !== 'adhoc') return;
+    if (ui.tool !== 'adhoc') return;
     lastAdhocClick = null;
     const result = finalizeAdhocDraft(doc, ui.adhocDraft);
     if (!result.ok) {
@@ -1151,7 +1162,7 @@ export function createApp(
 
   function rotateSelected(): void {
     const { doc, ui } = store.getState();
-    if (ui.mode !== 'layout' || ui.selection?.kind !== 'component') return;
+    if (ui.tool === 'assign' || ui.selection?.kind !== 'component') return;
     const result = rotateComponent(doc, ui.selection.id);
     if (!result.ok) {
       store.updateUI({ message: result.error });
@@ -1163,7 +1174,7 @@ export function createApp(
 
   function deleteSelected(): void {
     const { doc, ui } = store.getState();
-    if (ui.mode !== 'layout' || !ui.selection) return;
+    if (ui.tool === 'assign' || !ui.selection) return;
     const selection = ui.selection;
     let result: EditResult;
     if (selection.kind === 'component') {
@@ -1269,10 +1280,10 @@ export function createApp(
   function activateTool(tool: Tool): void {
     lastAdhocClick = null;
     cancelBreakGesture();
-    if (tool === 'select') {
+    if (tool === 'select' || tool === 'assign') {
       cancelDragGesture(false);
       store.updateUI({
-        tool: 'select',
+        tool,
         toolKind: null,
         adhocDraft: [],
         wireStart: null,
@@ -1308,6 +1319,25 @@ export function createApp(
     store.updateUI({
       tool,
       toolKind: result.kind,
+      adhocDraft: [],
+      wireStart: null,
+      hover: null,
+      pointer: null,
+      drag: null,
+      breakDrag: null,
+      message: null,
+    });
+  }
+
+  /** Select a net and arm click-to-assign so pins can be added straight away. */
+  function activateNetAssignment(netId: string): void {
+    lastAdhocClick = null;
+    cancelBreakGesture();
+    cancelDragGesture(false);
+    store.updateUI({
+      activeNetId: netId,
+      tool: 'assign',
+      toolKind: null,
       adhocDraft: [],
       wireStart: null,
       hover: null,
@@ -1356,7 +1386,7 @@ export function createApp(
   }
 
   /**
-   * Replace the whole design (Open or New): clear history, reset mode/tool,
+   * Replace the whole design (Open or New): clear history, reset tool,
    * selection, active net and all transient UI, then zoom to fit the new board.
    */
   function resetForLoadedDocument(
@@ -1369,7 +1399,6 @@ export function createApp(
     lastAdhocClick = null;
     store.resetDocument(doc);
     fitToCanvas({
-      mode: 'layout',
       tool: 'select',
       toolKind: null,
       adhocDraft: [],
@@ -1387,66 +1416,11 @@ export function createApp(
     });
   }
 
-  // ----- Sidebar tool palette and component list ---------------------------
+  // ----- Left sidebar: layout tools, selection and components --------------
 
-  modePanel.addEventListener('click', (event) => {
+  layoutPanel.addEventListener('click', (event) => {
     const target = event.target as Element | null;
     if (!target) return;
-
-    const warningRow = target.closest<HTMLElement>('[data-warning-key]');
-    if (warningRow && modePanel.contains(warningRow)) {
-      const key = warningRow.dataset.warningKey ?? null;
-      if (key) {
-        const { ui } = store.getState();
-        store.updateUI({
-          pinnedWarningKey: ui.pinnedWarningKey === key ? null : key,
-          message: null,
-        });
-      }
-      return;
-    }
-
-    if (store.getState().ui.mode === 'nets') {
-      const actionButton = target.closest<HTMLButtonElement>('[data-action]');
-      if (!actionButton) {
-        if (!target.closest('input')) {
-          const item = target.closest<HTMLElement>('[data-net-item]');
-          const netId = item?.dataset.netItem;
-          if (netId) store.updateUI({ activeNetId: netId, message: null });
-        }
-        return;
-      }
-      const action = actionButton.dataset.action;
-      if (action === 'new-net') {
-        createNetAction(store);
-        return;
-      }
-      if (action === 'select-net') {
-        const item = actionButton.closest<HTMLElement>('[data-net-item]');
-        const netId = item?.dataset.netItem;
-        if (netId) store.updateUI({ activeNetId: netId, message: null });
-        return;
-      }
-      if (action === 'delete-net') {
-        const item = actionButton.closest<HTMLElement>('[data-net-item]');
-        const netId = item?.dataset.netItem;
-        if (netId) deleteNetAction(store, netId);
-        return;
-      }
-      if (action === 'remove-pin') {
-        const row = actionButton.closest<HTMLElement>('[data-net-pin]');
-        const netId = row?.dataset.netId;
-        const pinRef = row?.dataset.netPin;
-        if (netId && pinRef) {
-          unassignPinAction(store, netId, pinRef);
-          if (store.getState().ui.hoverPinRef === pinRef) {
-            store.updateUI({ hoverPinRef: null });
-          }
-        }
-        return;
-      }
-      return;
-    }
 
     const toolButtonEl = target.closest<HTMLButtonElement>('[data-tool]');
     if (toolButtonEl) {
@@ -1490,7 +1464,7 @@ export function createApp(
     }
   });
 
-  modePanel.addEventListener('input', (event) => {
+  layoutPanel.addEventListener('input', (event) => {
     const target = event.target as HTMLInputElement | null;
     if (!target) return;
     const templateType = target.dataset.templateInput;
@@ -1506,7 +1480,7 @@ export function createApp(
     }
   });
 
-  modePanel.addEventListener('change', (event) => {
+  layoutPanel.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement | null;
     if (!target) return;
 
@@ -1523,11 +1497,6 @@ export function createApp(
     }
 
     const field = target.dataset.field;
-    if (field === 'net-name') {
-      const item = target.closest<HTMLElement>('[data-net-item]');
-      if (item?.dataset.netItem) applyRenameNet(item.dataset.netItem, target);
-      return;
-    }
     if (field === 'ref') {
       const item = target.closest<HTMLElement>('[data-component-item]');
       if (item?.dataset.componentItem) applyRenameRef(item.dataset.componentItem, target);
@@ -1547,7 +1516,7 @@ export function createApp(
     }
   });
 
-  modePanel.addEventListener('keydown', (event) => {
+  layoutPanel.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     const target = event.target as HTMLInputElement | null;
     if (!target || target.tagName !== 'INPUT') return;
@@ -1557,26 +1526,123 @@ export function createApp(
     }
   });
 
+  layoutPanel.addEventListener('submit', (event) => {
+    event.preventDefault();
+  });
+
+  // ----- Right sidebar: nets and warnings ----------------------------------
+
+  netsSidebar.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    if (!target) return;
+
+    const warningRow = target.closest<HTMLElement>('[data-warning-key]');
+    if (warningRow && netsSidebar.contains(warningRow)) {
+      const key = warningRow.dataset.warningKey ?? null;
+      if (key) {
+        const { ui } = store.getState();
+        store.updateUI({
+          pinnedWarningKey: ui.pinnedWarningKey === key ? null : key,
+          message: null,
+        });
+      }
+      return;
+    }
+
+    const actionButton = target.closest<HTMLButtonElement>('[data-action]');
+    if (!actionButton) {
+      if (!target.closest('input')) {
+        const item = target.closest<HTMLElement>('[data-net-item]');
+        const netId = item?.dataset.netItem;
+        if (netId) activateNetAssignment(netId);
+      }
+      return;
+    }
+    const action = actionButton.dataset.action;
+    if (action === 'new-net') {
+      const outcome = createNetAction(store);
+      if (outcome.ok) activateTool('assign');
+      return;
+    }
+    if (action === 'toggle-assign') {
+      const { doc, ui } = store.getState();
+      if (ui.tool === 'assign') {
+        activateTool('select');
+        return;
+      }
+      const hasActive =
+        ui.activeNetId !== null && doc.nets.some((net) => net.id === ui.activeNetId);
+      if (!hasActive) {
+        store.updateUI({ message: 'Select a net first, then click Assign pins.' });
+        return;
+      }
+      activateTool('assign');
+      return;
+    }
+    if (action === 'select-net') {
+      const item = actionButton.closest<HTMLElement>('[data-net-item]');
+      const netId = item?.dataset.netItem;
+      if (netId) activateNetAssignment(netId);
+      return;
+    }
+    if (action === 'delete-net') {
+      const item = actionButton.closest<HTMLElement>('[data-net-item]');
+      const netId = item?.dataset.netItem;
+      if (netId) deleteNetAction(store, netId);
+      return;
+    }
+    if (action === 'remove-pin') {
+      const row = actionButton.closest<HTMLElement>('[data-net-pin]');
+      const netId = row?.dataset.netId;
+      const pinRef = row?.dataset.netPin;
+      if (netId && pinRef) {
+        unassignPinAction(store, netId, pinRef);
+        if (store.getState().ui.hoverPinRef === pinRef) {
+          store.updateUI({ hoverPinRef: null });
+        }
+      }
+    }
+  });
+
+  netsSidebar.addEventListener('change', (event) => {
+    const target = event.target as HTMLInputElement | null;
+    if (!target) return;
+    if (target.dataset.field === 'net-name') {
+      const item = target.closest<HTMLElement>('[data-net-item]');
+      if (item?.dataset.netItem) applyRenameNet(item.dataset.netItem, target);
+    }
+  });
+
+  netsSidebar.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const target = event.target as HTMLInputElement | null;
+    if (!target || target.tagName !== 'INPUT') return;
+    if (target.dataset.field === 'net-name') {
+      event.preventDefault();
+      target.blur();
+    }
+  });
+
   // Focusing a net name input makes that net active without rebuilding the list,
   // so rename typing is never interrupted.
-  modePanel.addEventListener('focusin', (event) => {
+  netsSidebar.addEventListener('focusin', (event) => {
     const { ui } = store.getState();
-    if (ui.mode !== 'nets') return;
     const target = event.target as HTMLElement | null;
     if (!target || target.dataset.field !== 'net-name') return;
     const item = target.closest<HTMLElement>('[data-net-item]');
     const netId = item?.dataset.netItem ?? null;
-    if (netId && ui.activeNetId !== netId) {
-      store.updateUI({ activeNetId: netId, message: null });
+    if (!netId) return;
+    if (ui.activeNetId !== netId || ui.tool !== 'assign') {
+      activateNetAssignment(netId);
     }
   });
 
-  // Hover cross-highlight: warning rows highlight objects in both modes; net
-  // list pin rows probe the pin on the board in Nets mode.
-  modePanel.addEventListener('mouseover', (event) => {
+  // Hover cross-highlight: warning rows highlight objects on the board; net
+  // list pin rows probe the pin on the board.
+  netsSidebar.addEventListener('mouseover', (event) => {
     const target = event.target as Element | null;
     const warningRow = target?.closest<HTMLElement>('[data-warning-key]') ?? null;
-    if (warningRow && modePanel.contains(warningRow)) {
+    if (warningRow && netsSidebar.contains(warningRow)) {
       const related = event.relatedTarget as Node | null;
       if (related && warningRow.contains(related)) return;
       const key = warningRow.dataset.warningKey ?? null;
@@ -1586,22 +1652,21 @@ export function createApp(
       }
       return;
     }
-    const { ui } = store.getState();
-    if (ui.mode !== 'nets') return;
     const row = target?.closest<HTMLElement>('[data-net-pin]') ?? null;
-    if (!row || !modePanel.contains(row)) return;
+    if (!row || !netsSidebar.contains(row)) return;
     const related = event.relatedTarget as Node | null;
     if (related && row.contains(related)) return;
     const pinRef = row.dataset.netPin ?? null;
+    const { ui } = store.getState();
     if (pinRef && ui.hoverPinRef !== pinRef) {
       store.updateUI({ hoverPinRef: pinRef });
     }
   });
 
-  modePanel.addEventListener('mouseout', (event) => {
+  netsSidebar.addEventListener('mouseout', (event) => {
     const target = event.target as Element | null;
     const warningRow = target?.closest<HTMLElement>('[data-warning-key]') ?? null;
-    if (warningRow && modePanel.contains(warningRow)) {
+    if (warningRow && netsSidebar.contains(warningRow)) {
       const related = event.relatedTarget as Node | null;
       if (related && warningRow.contains(related)) return;
       const key = warningRow.dataset.warningKey ?? null;
@@ -1611,41 +1676,19 @@ export function createApp(
       }
       return;
     }
-    const { ui } = store.getState();
-    if (ui.mode !== 'nets') return;
     const row = target?.closest<HTMLElement>('[data-net-pin]') ?? null;
-    if (!row || !modePanel.contains(row)) return;
+    if (!row || !netsSidebar.contains(row)) return;
     const related = event.relatedTarget as Node | null;
     if (related && row.contains(related)) return;
+    const { ui } = store.getState();
     if (ui.hoverPinRef !== null) store.updateUI({ hoverPinRef: null });
   });
 
-  modePanel.addEventListener('submit', (event) => {
+  netsSidebar.addEventListener('submit', (event) => {
     event.preventDefault();
   });
 
-  // ----- Mode tabs, history buttons, board edits ---------------------------
-
-  for (const button of modeButtons) {
-    button.addEventListener('click', () => {
-      const mode: Mode = button.dataset.mode === 'nets' ? 'nets' : 'layout';
-      cancelBreakGesture();
-      if (drag) cancelDragGesture(false);
-      store.updateUI({
-        mode,
-        message: null,
-        hover: null,
-        pointer: null,
-        drag: null,
-        breakDrag: null,
-        adhocDraft: [],
-        wireStart: null,
-        hoverPinRef: null,
-        hoverWarningKey: null,
-        pinnedWarningKey: null,
-      });
-    });
-  }
+  // ----- History buttons, board edits -------------------------------------
 
   undoButton.addEventListener('click', () => applyHistory('undo'));
   redoButton.addEventListener('click', () => applyHistory('redo'));
@@ -2044,7 +2087,7 @@ export function createApp(
   function updateHoverFromEvent(event: PointerEvent): void {
     const { doc, ui } = store.getState();
     const pinRef = pinRefFromTarget(event.target);
-    if (ui.mode !== 'layout' || ui.tool === 'select') {
+    if (ui.tool === 'select' || ui.tool === 'assign') {
       const patch: Partial<UIState> = {};
       if (ui.hover !== null) patch.hover = null;
       if (ui.pointer !== null) patch.pointer = null;
@@ -2086,7 +2129,18 @@ export function createApp(
       return;
     }
 
-    if (ui.mode === 'layout') {
+    if (ui.tool === 'assign') {
+      // Pin assignment: clicking a pin adds/removes it for the active net;
+      // nothing on the board can be moved or deleted while assigning. Background pans.
+      const pinRef = pinRefFromTarget(event.target);
+      if (pinRef) {
+        event.preventDefault();
+        clickPinAction(store, pinRef, (prompt) => window.confirm(prompt));
+        return;
+      }
+      beginPan(event, false);
+      event.preventDefault();
+    } else {
       if (ui.tool === 'adhoc') {
         const hole = holeAtPoint(doc.board, logical);
         if (hole) {
@@ -2232,24 +2286,12 @@ export function createApp(
       // Background: pan; a plain click clears the selection on pointer-up.
       beginPan(event, true);
       event.preventDefault();
-      return;
     }
-
-    // Nets mode: clicking a pin assigns/unassigns it for the active net;
-    // nothing on the board can be moved or deleted here. Background pans.
-    const pinRef = pinRefFromTarget(event.target);
-    if (pinRef) {
-      event.preventDefault();
-      clickPinAction(store, pinRef, (prompt) => window.confirm(prompt));
-      return;
-    }
-    beginPan(event, false);
-    event.preventDefault();
   });
 
   svg.addEventListener('dblclick', (event) => {
     const { ui } = store.getState();
-    if (ui.mode !== 'layout' || ui.tool !== 'adhoc') return;
+    if (ui.tool !== 'adhoc') return;
     event.preventDefault();
     if (ui.adhocDraft.length > 0) finishAdhocPart();
   });
@@ -2322,7 +2364,7 @@ export function createApp(
 
     if (event.buttons !== 0) return;
     const { ui } = store.getState();
-    if (ui.mode === 'nets') {
+    if (ui.tool === 'assign') {
       const pinRef = pinRefFromTarget(event.target);
       if (ui.hoverPinRef !== pinRef) store.updateUI({ hoverPinRef: pinRef });
       return;
@@ -2373,37 +2415,21 @@ export function createApp(
   function handleEscape(): void {
     cancelBreakGesture();
     if (drag) cancelDragGesture(true);
-    const { ui } = store.getState();
-    if (ui.mode === 'layout') {
-      lastAdhocClick = null;
-      store.updateUI({
-        tool: 'select',
-        toolKind: null,
-        adhocDraft: [],
-        wireStart: null,
-        breakDrag: null,
-        hover: null,
-        pointer: null,
-        drag: null,
-        hoverWarningKey: null,
-        pinnedWarningKey: null,
-        message: null,
-      });
-      return;
-    }
-    if (
-      ui.hoverPinRef !== null ||
-      ui.hoverWarningKey !== null ||
-      ui.pinnedWarningKey !== null ||
-      ui.message !== null
-    ) {
-      store.updateUI({
-        hoverPinRef: null,
-        hoverWarningKey: null,
-        pinnedWarningKey: null,
-        message: null,
-      });
-    }
+    lastAdhocClick = null;
+    store.updateUI({
+      tool: 'select',
+      toolKind: null,
+      adhocDraft: [],
+      wireStart: null,
+      breakDrag: null,
+      hover: null,
+      pointer: null,
+      drag: null,
+      hoverPinRef: null,
+      hoverWarningKey: null,
+      pinnedWarningKey: null,
+      message: null,
+    });
   }
 
   window.addEventListener('keydown', (event) => {
@@ -2424,7 +2450,7 @@ export function createApp(
         shift: event.shiftKey,
         alt: event.altKey,
       },
-      { editing, mode: ui.mode, tool: ui.tool },
+      { editing, tool: ui.tool },
     );
     if (!command) return;
 

@@ -10,7 +10,6 @@ describe('store skeleton', () => {
     const state = store.getState();
     expect(state.doc).toBe(doc);
     expect(state.history).toEqual({ past: [], future: [] });
-    expect(state.ui.mode).toBe('layout');
     expect(state.ui.message).toBeNull();
     expect(state.ui.activeNetId).toBeNull();
     expect(state.ui.tool).toBe('select');
@@ -68,15 +67,15 @@ describe('store skeleton', () => {
     const notifications: AppState[] = [];
     store.subscribe((state) => notifications.push(state));
 
-    store.updateUI({ mode: 'nets', message: 'hello' });
-    expect(store.getState().ui.mode).toBe('nets');
+    store.updateUI({ tool: 'assign', activeNetId: 'n1', message: 'hello' });
+    expect(store.getState().ui.tool).toBe('assign');
     expect(store.getState().ui.message).toBe('hello');
     expect(store.getState().doc).toBe(doc);
     expect(store.getState().history).toEqual({ past: [], future: [] });
 
     store.updateUI((ui) => ({ viewport: { ...ui.viewport, scale: 42 } }));
     expect(store.getState().ui.viewport.scale).toBe(42);
-    expect(store.getState().ui.mode).toBe('nets');
+    expect(store.getState().ui.tool).toBe('assign');
     expect(notifications).toHaveLength(2);
   });
 

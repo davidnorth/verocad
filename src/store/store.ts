@@ -14,14 +14,12 @@ import type { Viewport } from '../render/viewport';
 
 export const HISTORY_LIMIT = 100;
 
-export type Mode = 'layout' | 'nets';
-
 /**
- * Active placement tool; template tools map directly to their TemplateType,
- * plus the ad-hoc multi-pin part tool, the straight wire tool and the
- * strip-break tool.
+ * Active board tool; template tools map directly to their TemplateType,
+ * plus the ad-hoc multi-pin part tool, the straight wire tool, the strip-break
+ * tool and the pin-assignment tool for the active net.
  */
-export type Tool = 'select' | TemplateType | 'adhoc' | 'wire' | 'break';
+export type Tool = 'select' | TemplateType | 'adhoc' | 'wire' | 'break' | 'assign';
 
 /** Identifies the currently selected document object. */
 export interface Selection {
@@ -41,8 +39,7 @@ export interface DragUiState {
 }
 
 export interface UIState {
-  mode: Mode;
-  /** Active placement tool, or 'select'. */
+  /** Active board tool, or 'select'. */
   tool: Tool;
   /** Parameters of the active placement template (null for select/wire). */
   toolKind: ComponentKind | null;
@@ -114,7 +111,6 @@ export interface Store {
 
 export function createInitialUI(): UIState {
   return {
-    mode: 'layout',
     tool: 'select',
     toolKind: null,
     adhocDraft: [],

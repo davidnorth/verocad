@@ -24,7 +24,10 @@ component kind, wires, cuts, warnings and shorted/open/fulfilled/empty nets.
 
 ## Usage walkthrough
 
-### Layout mode
+### Layout
+
+The left sidebar holds the board controls and layout tools; the right sidebar always
+shows the Nets and Warnings panels, with status badges updating live as you edit.
 
 1. **Board** — set the number of strips (1–100) and holes per strip (1–200) in the
    sidebar and click **Apply**. Shrinking is refused, with a message, if any pin, wire
@@ -52,28 +55,30 @@ component kind, wires, cuts, warnings and shorted/open/fulfilled/empty nets.
    to toggle every hole entered; the whole drag is one undo step. **Esc** cancels
    gestures without committing.
 
-### Nets mode
+### Nets sidebar
 
-Switch to **Nets** in the top bar. Nothing on the board can be moved or deleted here.
+The Nets panel stays visible on the right while you edit the layout.
 
 - **New net** creates and activates a net; rename nets inline; delete nets.
-- With an active net, click pins on the board to add or remove them. Clicking a pin on
-  another net asks for confirmation before moving it (one undoable edit).
+- Select a net (or create one with **New net**) and click pins on the board to add or
+  remove them. Clicking a pin on another net asks for confirmation before moving it
+  (one undoable edit). Selecting a net arms pin assignment automatically; click
+  **Done assigning**, press **Esc**, or pick a layout tool to return to layout editing,
+  then use **Assign pins** to re-arm the selected net.
 - Hover a pin in the net list to highlight its physical net on the board; hover a pin on
   the board to probe its continuity and highlight its row.
 - Every net shows a status badge: **fulfilled** (all pins on one physical net), **open**
   (split across groups, e.g. `R1.2 | LED1.A`), **shorted** (with the other nets involved),
-  or **empty**.
+  or **empty**. Statuses refresh live as you move parts, add wires or toggle breaks.
 - Warnings appear per net and in the global Warnings panel: pin on a cut hole, wire
   endpoint on a cut hole, and unassigned pin touching a defined net's copper. Hover or
   click a warning to highlight the offending object. Shorted copper is drawn red.
-- Hovering any pin in either mode acts as a continuity probe, highlighting the whole
-  physical net across strips and wires and stopping at cuts. A pin on a cut hole shows
-  warning styling only.
+- Hovering any pin acts as a continuity probe, highlighting the whole physical net across
+  strips and wires and stopping at cuts. A pin on a cut hole shows warning styling only.
 
 ### Undo/redo and shortcuts
 
-Every document edit in both modes is undoable. **⌘/Ctrl+Z** undoes, **⇧⌘/Ctrl+Z** or
+Every document edit is undoable. **⌘/Ctrl+Z** undoes, **⇧⌘/Ctrl+Z** or
 **Ctrl+Y** redoes (history holds 100 entries). Press **?** or click **Shortcuts** for the
 in-app help dialog. Other shortcuts: **V** Select, **A** Ad-hoc, **W** Wire, **B** Break,
 **R** Rotate, **Delete/Backspace** delete selection, **Esc** cancel / return to Select.
@@ -87,7 +92,7 @@ around the pointer (clamped); drag the background (or middle-button drag) to pan
 
 - **Save** downloads a versioned JSON file (`verocad-board.json`). **Open** validates a
   JSON file thoroughly; invalid files show readable errors and leave the current design
-  untouched. Valid loads replace the design, reset undo/redo, mode and selection, and fit
+  untouched. Valid loads replace the design, reset undo/redo, tool and selection, and fit
   the board.
 - **New** confirms, clears the design, history and autosave.
 - Edits are debounced into `localStorage['verocad.autosave.v1']` and restored on the next
