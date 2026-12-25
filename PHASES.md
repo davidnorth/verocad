@@ -37,7 +37,7 @@ ready to commit. The next phase is the first unchecked item.
 - [x] **Phase 2 — Board view: SVG, viewport, orientation, board size** · `feat: render board in SVG with zoom-to-fit, pan/zoom and orientation toggle`
 - [x] **Phase 3 — Layout core: components, selection, undo/redo** · `feat: add component placement, selection, editing and undo/redo`
 - [x] **Phase 4 — Layout tools: ad-hoc parts and wires** · `feat: add ad-hoc component and wire layout tools`
-- [ ] **Phase 5 — Layout tools: breaks and shortcuts** · `feat: add strip-break tool with drag-to-cut and keyboard shortcuts`
+- [x] **Phase 5 — Layout tools: breaks and shortcuts** · `feat: add strip-break tool with drag-to-cut and keyboard shortcuts`
 - [ ] **Phase 6 — Nets sidebar and pin assignment** · `feat: add nets mode with net sidebar and click-to-assign pins`
 - [ ] **Phase 7 — Checking UI, warnings, continuity probe** · `feat: add net statuses, warnings, short highlights and continuity probe`
 - [ ] **Phase 8 — Persistence: JSON save/load, autosave** · `feat: add versioned JSON save/load and browser autosave`

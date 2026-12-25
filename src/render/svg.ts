@@ -70,6 +70,12 @@ export interface OverlayState {
   ghost?: GhostPreview | null;
   /** Live preview of a wire being drawn with the wire tool. */
   wirePreview?: WirePreviewState | null;
+  /**
+   * Holes that the Break tool is about to cut (hover preview, or the holes
+   * painted so far by a press-drag gesture). Drawn as live break marks in the
+   * overlays layer; the document is only changed on release.
+   */
+  breakPreview?: readonly HoleRef[] | null;
 }
 
 export interface BoardSvgOptions {
@@ -260,6 +266,22 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     );
   }
 
+  if (overlays.breakPreview && overlays.breakPreview.length > 0) {
+    const previewParts: string[] = [];
+    for (const hole of overlays.breakPreview) {
+      const c = holeCenter(board, hole);
+      previewParts.push(
+        `<g data-break-preview="${holeKey(hole)}" stroke="${PALETTE.break}" stroke-width="0.09" stroke-linecap="round">` +
+          `<title>Cut strip ${hole.strip} at position ${hole.position}</title>` +
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.48" fill="${PALETTE.break}" fill-opacity="0.2" stroke="none"/>` +
+          `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y - BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y + BREAK_ARM)}"/>` +
+          `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y + BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y - BREAK_ARM)}"/>` +
+          `</g>`,
+      );
+    }
+    parts.push(`<g data-break-preview-layer="true">${previewParts.join('')}</g>`);
+  }
+
   if (overlays.wirePreview) {
     const { a, b, valid } = overlays.wirePreview;
     const p1 = holeCenter(board, a);
@@ -366,6 +388,7 @@ export function renderBoardContent(doc: VerocadDocument, overlays?: OverlayState
     breakParts.push(
       `<g data-cut-id="${escapeXml(cut.id)}" stroke="${PALETTE.break}" stroke-width="0.09" stroke-linecap="round">` +
         `<title>Break on strip ${cut.strip} at ${num(cut.centre)}</title>` +
+        `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.5" fill="transparent" stroke="none" pointer-events="all" data-cut-hit="true"/>` +
         `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y - BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y + BREAK_ARM)}"/>` +
         `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y + BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y - BREAK_ARM)}"/>` +
         `</g>`,

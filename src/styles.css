@@ -580,7 +580,8 @@ input {
   cursor: move;
 }
 
-.board-svg.tool-select [data-wire-id] {
+.board-svg.tool-select [data-wire-id],
+.board-svg.tool-select [data-cut-id] {
   cursor: pointer;
 }
 

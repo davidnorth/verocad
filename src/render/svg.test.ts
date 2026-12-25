@@ -115,6 +115,7 @@ describe('SVG board renderer', () => {
 
     const breaks = layerSlice(content, 'breaks');
     expect(breaks).toContain('data-cut-id="k1"');
+    expect(breaks).toContain('data-cut-hit="true"');
     expect(countOccurrences(breaks, '<line')).toBe(2);
   });
 
@@ -258,6 +259,32 @@ describe('SVG board renderer', () => {
     expect(wireSelected).toContain('data-selected-wire="w1"');
     const cutSelected = renderBoardContent(doc, { selected: { kind: 'cut', id: 'k1' } });
     expect(cutSelected).toContain('data-selected-cut="k1"');
+  });
+
+  it('renders live break previews in the overlays layer without changing base cuts', () => {
+    const doc = makeDoc();
+    expect(renderBoardContent(doc, { breakPreview: [] })).not.toContain(
+      'data-layer="overlays"',
+    );
+    expect(renderBoardContent(doc, { breakPreview: null })).not.toContain(
+      'data-layer="overlays"',
+    );
+
+    const content = renderBoardContent(doc, {
+      breakPreview: [
+        { strip: 0, position: 1 },
+        { strip: 1, position: 1 },
+      ],
+    });
+    const overlaysStart = content.indexOf('data-layer="overlays"');
+    expect(overlaysStart).toBeGreaterThan(content.indexOf('data-layer="pins"'));
+    const overlays = content.slice(overlaysStart);
+    expect(overlays).toContain('data-break-preview-layer="true"');
+    expect(overlays).toContain('data-break-preview="0,1"');
+    expect(overlays).toContain('data-break-preview="1,1"');
+    expect(overlays).toContain(`stroke="${PALETTE.break}"`);
+    expect(overlays).not.toContain('data-cut-id=');
+    expect(overlays).not.toContain('data-cut-hit=');
   });
 
   it('renders a live wire preview in the wire colour when valid and short colour when invalid', () => {

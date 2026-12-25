@@ -18,9 +18,10 @@ export type Mode = 'layout' | 'nets';
 
 /**
  * Active placement tool; template tools map directly to their TemplateType,
- * plus the ad-hoc multi-pin part tool and the straight wire tool.
+ * plus the ad-hoc multi-pin part tool, the straight wire tool and the
+ * strip-break tool.
  */
-export type Tool = 'select' | TemplateType | 'adhoc' | 'wire';
+export type Tool = 'select' | TemplateType | 'adhoc' | 'wire' | 'break';
 
 /** Identifies the currently selected document object. */
 export interface Selection {
@@ -57,6 +58,11 @@ export interface UIState {
   pointer: Point | null;
   /** Active component drag preview, once the pointer passes the drag threshold. */
   drag: DragUiState | null;
+  /**
+   * New holes painted by an in-progress Break press-drag gesture, or null
+   * when no break gesture is in progress. Committed as one edit on release.
+   */
+  breakDrag: HoleRef[] | null;
   /** Board viewport (pixels per hole, translation in CSS pixels). */
   viewport: Viewport;
   activeNetId: string | null;
@@ -105,6 +111,7 @@ export function createInitialUI(): UIState {
     hover: null,
     pointer: null,
     drag: null,
+    breakDrag: null,
     viewport: { scale: 20, tx: 0, ty: 0 },
     activeNetId: null,
     message: null,
