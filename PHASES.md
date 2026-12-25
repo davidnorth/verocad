@@ -41,7 +41,7 @@ ready to commit. The next phase is the first unchecked item.
 - [x] **Phase 6 — Nets sidebar and pin assignment** · `feat: add nets mode with net sidebar and click-to-assign pins`
 - [x] **Phase 7 — Checking UI, warnings, continuity probe** · `feat: add net statuses, warnings, short highlights and continuity probe`
 - [x] **Phase 8 — Persistence: JSON save/load, autosave** · `feat: add versioned JSON save/load and browser autosave`
-- [ ] **Phase 9 — True-scale PNG export** · `feat: add true-scale PNG export`
+- [x] **Phase 9 — True-scale PNG export** · `feat: add true-scale PNG export`
 - [ ] **Phase 10 — Polish and v1 hardening** · `chore: polish UI, edge cases and docs for v1`
 
 ---

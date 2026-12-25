@@ -14,7 +14,16 @@ import {
   getBrowserStorage,
   type StorageLike,
 } from '../export/autosave';
-import { downloadText } from '../export/download';
+import { downloadBlob, downloadText } from '../export/download';
+import {
+  DEFAULT_EXPORT_DPI,
+  EXPORT_DPI_PRESETS,
+  EXPORT_FILENAME,
+  exportDimensions,
+  renderPng,
+  validateExportDpi,
+  type ExportDimensions,
+} from '../export/png';
 import {
   boardExtent,
   holeAtPoint,
@@ -128,6 +137,7 @@ function shellMarkup(): string {
         <button type="button" class="btn" id="open-button" title="Open a saved Verocad JSON design">Open</button>
         <input type="file" id="open-file" accept=".json,application/json" hidden>
         <button type="button" class="btn" id="save-button" title="Save the design as a Verocad JSON file">Save</button>
+        <button type="button" class="btn" id="export-button" title="Export a true-scale PNG for printing">Export PNG</button>
         <button type="button" class="btn" id="undo-button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" disabled>Undo</button>
         <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" disabled>Redo</button>
         <button type="button" class="btn" id="orientation-toggle" title="Toggle orientation (rotate the whole design 90°)">Orientation: Horizontal</button>
@@ -160,6 +170,25 @@ function shellMarkup(): string {
         </main>
       </div>
     </div>
+    <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-dialog-title">
+      <form id="export-form" class="export-form" novalidate>
+        <h2 id="export-dialog-title" class="export-title">Export PNG</h2>
+        <p class="panel-copy">True-scale board image at a 2.54 mm hole pitch. The board exports in its current orientation on a white background, without UI highlights.</p>
+        <div class="export-preset-row" role="group" aria-label="DPI presets">
+          ${EXPORT_DPI_PRESETS.map((preset) => `<button type="button" class="btn btn-small" data-dpi-preset="${preset}" title="Set resolution to ${preset} DPI">${preset} DPI</button>`).join('')}
+        </div>
+        <label class="field">
+          <span class="field-label">Resolution (DPI, 72–1200)</span>
+          <input id="export-dpi" class="input" type="number" inputmode="numeric" min="72" max="1200" step="1" value="${DEFAULT_EXPORT_DPI}" autocomplete="off">
+        </label>
+        <p class="export-dimensions" id="export-dimensions" aria-live="polite"></p>
+        <p class="export-status" id="export-status" role="status" hidden></p>
+        <div class="export-actions">
+          <button type="button" class="btn" id="export-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="export-confirm">Export</button>
+        </div>
+      </form>
+    </dialog>
   `;
 }
 
@@ -247,6 +276,17 @@ export function createApp(
   const openButton = query<HTMLButtonElement>(root, '#open-button');
   const openInput = query<HTMLInputElement>(root, '#open-file');
   const saveButton = query<HTMLButtonElement>(root, '#save-button');
+  const exportButton = query<HTMLButtonElement>(root, '#export-button');
+  const exportDialog = query<HTMLDialogElement>(root, '#export-dialog');
+  const exportForm = query<HTMLFormElement>(root, '#export-form');
+  const exportDpiInput = query<HTMLInputElement>(root, '#export-dpi');
+  const exportDimensionsEl = query<HTMLElement>(root, '#export-dimensions');
+  const exportStatusEl = query<HTMLElement>(root, '#export-status');
+  const exportCancelButton = query<HTMLButtonElement>(root, '#export-cancel');
+  const exportConfirmButton = query<HTMLButtonElement>(root, '#export-confirm');
+  const exportPresetButtons = [
+    ...exportDialog.querySelectorAll<HTMLButtonElement>('[data-dpi-preset]'),
+  ];
   const undoButton = query<HTMLButtonElement>(root, '#undo-button');
   const redoButton = query<HTMLButtonElement>(root, '#redo-button');
   const sizeForm = query<HTMLFormElement>(root, '#board-size-form');
@@ -1562,6 +1602,118 @@ export function createApp(
   saveButton.addEventListener('click', () => {
     const { doc } = store.getState();
     downloadText('verocad-board.json', serializeDocument(doc), 'application/json');
+  });
+
+  // ----- True-scale PNG export ---------------------------------------------
+
+  let exportBusy = false;
+  let lastExportDpi = DEFAULT_EXPORT_DPI;
+
+  function formatPxPerHole(value: number): string {
+    return String(Number(value.toFixed(3)));
+  }
+
+  function setExportStatus(message: string | null, kind: 'info' | 'error' = 'info'): void {
+    if (!message) {
+      exportStatusEl.textContent = '';
+      exportStatusEl.hidden = true;
+      exportStatusEl.classList.remove('is-error');
+      return;
+    }
+    exportStatusEl.textContent = message;
+    exportStatusEl.hidden = false;
+    exportStatusEl.classList.toggle('is-error', kind === 'error');
+  }
+
+  function updateExportPreview(): ExportDimensions | null {
+    if (exportBusy) return null;
+    const validation = validateExportDpi(exportDpiInput.value);
+    if (!validation.ok) {
+      exportDimensionsEl.textContent = validation.error;
+      exportDimensionsEl.classList.add('is-invalid');
+      exportConfirmButton.disabled = true;
+      return null;
+    }
+    const dims = exportDimensions(store.getState().doc.board, validation.dpi);
+    exportDimensionsEl.textContent = `${dims.width} × ${dims.height} px · ${formatPxPerHole(dims.pxPerHole)} px per hole (2.54 mm pitch)`;
+    exportDimensionsEl.classList.remove('is-invalid');
+    exportConfirmButton.disabled = false;
+    return dims;
+  }
+
+  exportButton.addEventListener('click', () => {
+    exportDpiInput.value = String(lastExportDpi);
+    setExportStatus(null);
+    updateExportPreview();
+    if (!exportDialog.open) exportDialog.showModal();
+    exportDpiInput.focus();
+    exportDpiInput.select();
+  });
+
+  exportDpiInput.addEventListener('input', () => {
+    setExportStatus(null);
+    updateExportPreview();
+  });
+
+  for (const presetButton of exportPresetButtons) {
+    presetButton.addEventListener('click', () => {
+      const preset = presetButton.dataset.dpiPreset;
+      if (!preset) return;
+      exportDpiInput.value = preset;
+      setExportStatus(null);
+      updateExportPreview();
+      exportDpiInput.focus();
+    });
+  }
+
+  exportCancelButton.addEventListener('click', () => {
+    if (!exportBusy) exportDialog.close();
+  });
+
+  exportDialog.addEventListener('cancel', (event) => {
+    if (exportBusy) event.preventDefault();
+  });
+
+  exportForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (exportBusy) return;
+    const validation = validateExportDpi(exportDpiInput.value);
+    if (!validation.ok) {
+      updateExportPreview();
+      return;
+    }
+    const dims = updateExportPreview();
+    if (!dims) return;
+    const { doc } = store.getState();
+    exportBusy = true;
+    exportConfirmButton.disabled = true;
+    exportCancelButton.disabled = true;
+    setExportStatus('Rendering PNG…');
+    void (async () => {
+      try {
+        const { blob } = await renderPng(doc, validation.dpi);
+        downloadBlob(EXPORT_FILENAME, blob);
+        lastExportDpi = validation.dpi;
+        exportBusy = false;
+        if (exportDialog.open) exportDialog.close();
+      } catch (error) {
+        const detail =
+          error instanceof Error && error.message
+            ? error.message
+            : 'Unknown error while generating the PNG.';
+        setExportStatus(`Export failed: ${detail}`, 'error');
+        exportBusy = false;
+        exportConfirmButton.disabled = false;
+        exportCancelButton.disabled = false;
+      }
+    })();
+  });
+
+  exportDialog.addEventListener('close', () => {
+    if (exportBusy) return;
+    exportConfirmButton.disabled = false;
+    exportCancelButton.disabled = false;
+    setExportStatus(null);
   });
 
   // Flush a pending debounced autosave before the page goes away.
