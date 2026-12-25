@@ -261,6 +261,24 @@ describe('SVG board renderer', () => {
     expect(cutSelected).toContain('data-selected-cut="k1"');
   });
 
+  it('renders warning styling for pins and cut-hole wire endpoints', () => {
+    const doc = makeDoc({
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 1, position: 1 }, b: { strip: 2, position: 3 } }],
+    });
+    const content = renderBoardContent(doc, {
+      warningPins: new Set(['R1.1']),
+      warningWireEndpoints: [
+        { wireId: 'w1', endpoint: 'b', hole: { strip: 2, position: 3 } },
+      ],
+    });
+    const overlays = content.slice(content.indexOf('data-layer="overlays"'));
+    expect(overlays).toContain('data-warning-pin="R1.1"');
+    expect(overlays).not.toContain('data-warning-pin="R1.2"');
+    expect(overlays).toContain('data-warning-wire-endpoint="w1:b"');
+    expect(overlays).toContain(`stroke="${PALETTE.warning}"`);
+  });
+
   it('renders live break previews in the overlays layer without changing base cuts', () => {
     const doc = makeDoc();
     expect(renderBoardContent(doc, { breakPreview: [] })).not.toContain(

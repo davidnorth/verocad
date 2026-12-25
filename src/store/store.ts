@@ -66,8 +66,12 @@ export interface UIState {
   /** Board viewport (pixels per hole, translation in CSS pixels). */
   viewport: Viewport;
   activeNetId: string | null;
-  /** Pin ref hovered in Nets mode (from the board pin or a sidebar pin row). */
+  /** Pin ref under the probe (from the board pin or a sidebar pin row). */
   hoverPinRef: string | null;
+  /** Warning key hovered in a sidebar warnings list, if any. */
+  hoverWarningKey: string | null;
+  /** Warning key clicked/pinned in a sidebar warnings list, if any. */
+  pinnedWarningKey: string | null;
   /** Most recent user-facing status / error message, if any. */
   message: string | null;
 }
@@ -117,6 +121,8 @@ export function createInitialUI(): UIState {
     viewport: { scale: 20, tx: 0, ty: 0 },
     activeNetId: null,
     hoverPinRef: null,
+    hoverWarningKey: null,
+    pinnedWarningKey: null,
     message: null,
   };
 }

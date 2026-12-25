@@ -64,6 +64,14 @@ export interface OverlayState {
   shortHoles?: ReadonlySet<string>;
   /** Wire ids belonging to shorted physical nets. */
   shortWires?: ReadonlySet<string>;
+  /** Pin refs with warnings (pin on cut hole, unassigned pin on defined net). */
+  warningPins?: ReadonlySet<string>;
+  /** Wire endpoints sitting on cut holes. */
+  warningWireEndpoints?: readonly {
+    wireId: string;
+    endpoint: 'a' | 'b';
+    hole: HoleRef;
+  }[];
   /** Current selection outline. */
   selected?: SelectionRef | null;
   /** Ghost preview for a placement tool or a component drag. */
@@ -234,6 +242,28 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
           `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.38" fill="${PALETTE.short}" fill-opacity="0.55" stroke="${PALETTE.short}" stroke-width="0.07" data-short-hole="${holeKey(hole)}"/>`,
         );
       }
+    }
+  }
+
+  if (overlays.warningPins && overlays.warningPins.size > 0) {
+    for (const component of doc.components) {
+      for (const pin of component.pins) {
+        const ref = pinRefOf(component, pin);
+        if (!overlays.warningPins.has(ref)) continue;
+        const c = holeCenter(board, pin.hole);
+        parts.push(
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.42" fill="${PALETTE.warning}" fill-opacity="0.16" stroke="${PALETTE.warning}" stroke-width="0.09" stroke-dasharray="0.2 0.12" data-warning-pin="${escapeXml(ref)}"/>`,
+        );
+      }
+    }
+  }
+
+  if (overlays.warningWireEndpoints && overlays.warningWireEndpoints.length > 0) {
+    for (const endpoint of overlays.warningWireEndpoints) {
+      const c = holeCenter(board, endpoint.hole);
+      parts.push(
+        `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.32" fill="${PALETTE.warning}" fill-opacity="0.2" stroke="${PALETTE.warning}" stroke-width="0.09" stroke-dasharray="0.16 0.1" data-warning-wire-endpoint="${escapeXml(endpoint.wireId)}:${endpoint.endpoint}"/>`,
+      );
     }
   }
 

@@ -69,6 +69,23 @@ import {
 } from '../store/netActions';
 import { resolveShortcut } from '../store/shortcuts';
 import {
+  checkResultFor,
+  probeHighlights,
+  shortHighlights,
+  warningHighlights,
+  warningOverlayData,
+  type HighlightSets,
+} from '../store/selectors';
+import {
+  formatNetGroups,
+  formatShortedWith,
+  formatWarning,
+  netStatusLabel,
+  warningKey,
+  warningTypeLabel,
+} from '../model/report';
+import type { CheckResult, CheckWarning } from '../model/solver';
+import {
   renderBoardContent,
   renderOverlayLayer,
   type GhostPreview,
@@ -477,11 +494,50 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     `;
   }
 
-  function layoutPanelMarkup(state: AppState): string {
+  function netNameMap(doc: VerocadDocument): Map<string, string> {
+    return new Map(doc.nets.map((net) => [net.id, net.name] as const));
+  }
+
+  function warningRowMarkup(
+    warning: CheckWarning,
+    netNames: ReadonlyMap<string, string>,
+  ): string {
+    const key = warningKey(warning);
+    const message = formatWarning(warning, netNames);
+    return `
+      <button type="button" class="warning-row warning-${escapeHtml(warning.type)}" data-warning-key="${escapeHtml(key)}" data-warning-type="${escapeHtml(warning.type)}" title="Highlight ${escapeHtml(warningTypeLabel(warning).toLowerCase())} on the board">
+        <span class="warning-type">${escapeHtml(warningTypeLabel(warning))}</span>
+        <span class="warning-text">${escapeHtml(message)}</span>
+      </button>
+    `;
+  }
+
+  function warningsPanelMarkup(doc: VerocadDocument, check: CheckResult): string {
+    const netNames = netNameMap(doc);
+    const count = check.warnings.length;
+    const body =
+      count === 0
+        ? `<p class="panel-copy">No warnings. Cut-hole pins/wire ends and unassigned pins on defined-net copper will appear here.</p>`
+        : `<div class="warning-list">${check.warnings
+            .map((warning) => warningRowMarkup(warning, netNames))
+            .join('')}</div>`;
+    return `
+      <section class="panel warnings-panel" data-warnings-panel="true">
+        <div class="panel-heading-row">
+          <h2 class="panel-title">Warnings <span class="panel-count" data-warning-count="${count}">${count}</span></h2>
+        </div>
+        ${body}
+        <p class="panel-hint">Hover or click a warning to highlight the offending pin, wire or hole on the board.</p>
+      </section>
+    `;
+  }
+
+  function layoutPanelMarkup(state: AppState, check: CheckResult): string {
     return (
       toolsPanelMarkup(state.ui) +
       selectionPanelMarkup(state.doc, state.ui.selection) +
-      componentsPanelMarkup(state.doc, state.ui.selection)
+      componentsPanelMarkup(state.doc, state.ui.selection) +
+      warningsPanelMarkup(state.doc, check)
     );
   }
 
@@ -510,12 +566,29 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     };
   }
 
-  function netsPanelMarkup(state: AppState): string {
+  function netsPanelMarkup(state: AppState, check: CheckResult): string {
     const { doc, ui } = state;
+    const netNames = netNameMap(doc);
     const guidance = netGuidanceMarkup(doc, ui.activeNetId);
     const items = doc.nets
       .map((net) => {
         const active = net.id === ui.activeNetId;
+        const result = check.netById.get(net.id) ?? null;
+        const status = result?.status ?? 'empty';
+        const badge = `<span class="net-status status-${status}" data-net-status="${status}">${escapeHtml(netStatusLabel(status))}</span>`;
+        let details = '';
+        if (result?.status === 'open') {
+          details += `<p class="net-detail net-groups" data-net-groups="true"><span class="net-detail-label">Groups:</span> <span class="net-group-list">${escapeHtml(formatNetGroups(result.groups))}</span></p>`;
+        }
+        if (result?.status === 'shorted') {
+          details += `<p class="net-detail net-shorted" data-net-shorted="true">${escapeHtml(formatShortedWith(result.shortedWith, netNames))}</p>`;
+        }
+        const perNetWarnings =
+          result && result.warnings.length > 0
+            ? `<div class="net-warning-list" data-net-warnings="${result.warnings.length}">${result.warnings
+                .map((warning) => warningRowMarkup(warning, netNames))
+                .join('')}</div>`
+            : '';
         const pinList =
           net.pins.length === 0
             ? `<p class="net-empty">No pins assigned yet.</p>`
@@ -529,13 +602,16 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
                 )
                 .join('')}</ul>`;
         return `
-          <li class="net-item${active ? ' is-active' : ''}" data-net-item="${escapeHtml(net.id)}">
+          <li class="net-item${active ? ' is-active' : ''}" data-net-item="${escapeHtml(net.id)}" data-net-result="${status}">
             <div class="net-header">
               <button type="button" class="net-select" data-action="select-net" aria-pressed="${active ? 'true' : 'false'}" title="Select ${escapeHtml(net.name)} for pin assignment" aria-label="Select net ${escapeHtml(net.name)}"><span class="net-dot" aria-hidden="true"></span></button>
               <input class="input net-name-input" data-field="net-name" value="${escapeHtml(net.name)}" autocomplete="off" spellcheck="false" aria-label="Net name for ${escapeHtml(net.name)}">
               <button type="button" class="btn btn-small btn-danger net-delete" data-action="delete-net" title="Delete net ${escapeHtml(net.name)}" aria-label="Delete net ${escapeHtml(net.name)}">Delete</button>
             </div>
+            <div class="net-status-row">${badge}</div>
+            ${details}
             ${pinList}
+            ${perNetWarnings}
           </li>
         `;
       })
@@ -552,36 +628,49 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         </div>
         <p class="net-guidance${guidance.hasActive ? ' is-active-net' : ''}" data-net-guidance="true">${guidance.html}</p>
         ${listMarkup}
-        <p class="panel-hint">Nets mode only edits net membership; switch back to Layout to move components, wires or breaks. Hover a pin in this list or on the board to cross-highlight it.</p>
+        <p class="panel-hint">Nets mode only edits net membership; switch back to Layout to move components, wires or breaks. Hover a pin in this list or on the board to probe it.</p>
       </section>
+      ${warningsPanelMarkup(doc, check)}
     `;
   }
 
-  /** Update active-net, guidance and hover classes without rebuilding the net list. */
-  function syncNetSidebar(state: AppState): void {
+  /** Update active-net, guidance and hover/focus classes without rebuilding the sidebar. */
+  function syncSidebar(state: AppState): void {
     const { doc, ui } = state;
-    if (ui.mode !== 'nets') return;
-    const activeId =
-      ui.activeNetId && doc.nets.some((net) => net.id === ui.activeNetId)
-        ? ui.activeNetId
-        : null;
-    for (const item of modePanel.querySelectorAll<HTMLElement>('[data-net-item]')) {
-      const active = item.dataset.netItem === activeId;
-      item.classList.toggle('is-active', active);
-      const select = item.querySelector<HTMLButtonElement>('[data-action="select-net"]');
-      if (select) select.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (ui.mode === 'nets') {
+      const activeId =
+        ui.activeNetId && doc.nets.some((net) => net.id === ui.activeNetId)
+          ? ui.activeNetId
+          : null;
+      for (const item of modePanel.querySelectorAll<HTMLElement>('[data-net-item]')) {
+        const active = item.dataset.netItem === activeId;
+        item.classList.toggle('is-active', active);
+        const select = item.querySelector<HTMLButtonElement>('[data-action="select-net"]');
+        if (select) select.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      for (const row of modePanel.querySelectorAll<HTMLElement>('[data-net-pin]')) {
+        row.classList.toggle(
+          'is-pin-hover',
+          ui.hoverPinRef !== null && row.dataset.netPin === ui.hoverPinRef,
+        );
+      }
+      const guidance = modePanel.querySelector<HTMLElement>('[data-net-guidance]');
+      if (guidance) {
+        const content = netGuidanceMarkup(doc, activeId);
+        guidance.innerHTML = content.html;
+        guidance.classList.toggle('is-active-net', content.hasActive);
+      }
     }
-    for (const row of modePanel.querySelectorAll<HTMLElement>('[data-net-pin]')) {
+    for (const row of modePanel.querySelectorAll<HTMLElement>('[data-warning-key]')) {
+      const key = row.dataset.warningKey ?? '';
       row.classList.toggle(
-        'is-pin-hover',
-        ui.hoverPinRef !== null && row.dataset.netPin === ui.hoverPinRef,
+        'is-warning-hover',
+        ui.hoverWarningKey !== null && key === ui.hoverWarningKey,
       );
-    }
-    const guidance = modePanel.querySelector<HTMLElement>('[data-net-guidance]');
-    if (guidance) {
-      const content = netGuidanceMarkup(doc, activeId);
-      guidance.innerHTML = content.html;
-      guidance.classList.toggle('is-active-net', content.hasActive);
+      row.classList.toggle(
+        'is-warning-pinned',
+        ui.pinnedWarningKey !== null && key === ui.pinnedWarningKey,
+      );
     }
   }
 
@@ -641,24 +730,57 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     return null;
   }
 
-  function buildOverlays(state: AppState): OverlayState | undefined {
+  function buildOverlays(state: AppState, check: CheckResult): OverlayState | undefined {
     const { ui } = state;
     const ghost = computeGhost(state);
     const wirePreview = computeWirePreview(state);
     const breakPreview = computeBreakPreview(state);
     const selected = ui.mode === 'layout' ? ui.selection : null;
-    const highlightPins =
-      ui.mode === 'nets' && ui.hoverPinRef ? new Set<PinRef>([ui.hoverPinRef]) : undefined;
+
+    const highlightHoles = new Set<string>();
+    const highlightPins = new Set<PinRef>();
+    const highlightWires = new Set<string>();
+    const addHighlights = (sets: HighlightSets | null): void => {
+      if (!sets) return;
+      for (const hole of sets.holes) highlightHoles.add(hole);
+      for (const pin of sets.pins) highlightPins.add(pin);
+      for (const wire of sets.wires) highlightWires.add(wire);
+    };
+    addHighlights(probeHighlights(check, ui.hoverPinRef));
+    addHighlights(warningHighlights(check, ui.hoverWarningKey ?? ui.pinnedWarningKey));
+
+    const shorts = shortHighlights(check);
+    const warningData = warningOverlayData(check);
+    const hasHighlights =
+      highlightHoles.size > 0 || highlightPins.size > 0 || highlightWires.size > 0;
+    const hasShorts = shorts.holes.size > 0 || shorts.wires.size > 0;
+    const hasWarnings =
+      warningData.pins.size > 0 || warningData.wireEndpoints.length > 0;
     if (
       !selected &&
       !ghost &&
       !wirePreview &&
       !(breakPreview && breakPreview.length > 0) &&
-      !highlightPins
+      !hasHighlights &&
+      !hasShorts &&
+      !hasWarnings
     ) {
       return undefined;
     }
-    return { selected, ghost, wirePreview, breakPreview, highlightPins };
+    return {
+      selected,
+      ghost,
+      wirePreview,
+      breakPreview,
+      highlightHoles: highlightHoles.size > 0 ? highlightHoles : undefined,
+      highlightPins: highlightPins.size > 0 ? highlightPins : undefined,
+      highlightWires: highlightWires.size > 0 ? highlightWires : undefined,
+      shortHoles: shorts.holes.size > 0 ? shorts.holes : undefined,
+      shortWires: shorts.wires.size > 0 ? shorts.wires : undefined,
+      warningPins: warningData.pins.size > 0 ? warningData.pins : undefined,
+      warningWireEndpoints:
+        warningData.wireEndpoints.length > 0 ? warningData.wireEndpoints : undefined,
+    };
   }
 
   function overlaySignature(ui: UIState): string {
@@ -674,6 +796,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       wireStart: ui.wireStart,
       breakDrag: ui.breakDrag,
       hoverPinRef: ui.hoverPinRef,
+      hoverWarningKey: ui.hoverWarningKey,
+      pinnedWarningKey: ui.pinnedWarningKey,
     });
   }
 
@@ -701,7 +825,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       );
     }
 
-    const overlays = buildOverlays(state);
+    const check = checkResultFor(doc);
+    const overlays = buildOverlays(state, check);
     const overlayKey = overlaySignature(ui);
     if (docChanged) {
       renderedOverlayKey = overlayKey;
@@ -744,9 +869,11 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         button.classList.toggle('is-active', active);
       }
       modePanel.innerHTML =
-        ui.mode === 'layout' ? layoutPanelMarkup(state) : netsPanelMarkup(state);
+        ui.mode === 'layout'
+          ? layoutPanelMarkup(state, check)
+          : netsPanelMarkup(state, check);
     }
-    syncNetSidebar(state);
+    syncSidebar(state);
 
     const toolClass =
       ui.mode === 'layout' ? (ui.tool === 'select' ? 'tool-select' : 'tool-place') : 'tool-nets';
@@ -1010,6 +1137,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       adhocDraft: [],
       wireStart: null,
       hoverPinRef: null,
+      hoverWarningKey: null,
+      pinnedWarningKey: null,
       activeNetId,
       selection: selectionExists(doc, ui.selection),
       message: null,
@@ -1021,6 +1150,19 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   modePanel.addEventListener('click', (event) => {
     const target = event.target as Element | null;
     if (!target) return;
+
+    const warningRow = target.closest<HTMLElement>('[data-warning-key]');
+    if (warningRow && modePanel.contains(warningRow)) {
+      const key = warningRow.dataset.warningKey ?? null;
+      if (key) {
+        const { ui } = store.getState();
+        store.updateUI({
+          pinnedWarningKey: ui.pinnedWarningKey === key ? null : key,
+          message: null,
+        });
+      }
+      return;
+    }
 
     if (store.getState().ui.mode === 'nets') {
       const actionButton = target.closest<HTMLButtonElement>('[data-action]');
@@ -1187,11 +1329,23 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     }
   });
 
-  // Hover cross-highlight: net list pin row → board pin.
+  // Hover cross-highlight: warning rows highlight objects in both modes; net
+  // list pin rows probe the pin on the board in Nets mode.
   modePanel.addEventListener('mouseover', (event) => {
+    const target = event.target as Element | null;
+    const warningRow = target?.closest<HTMLElement>('[data-warning-key]') ?? null;
+    if (warningRow && modePanel.contains(warningRow)) {
+      const related = event.relatedTarget as Node | null;
+      if (related && warningRow.contains(related)) return;
+      const key = warningRow.dataset.warningKey ?? null;
+      const { ui } = store.getState();
+      if (key && ui.hoverWarningKey !== key) {
+        store.updateUI({ hoverWarningKey: key });
+      }
+      return;
+    }
     const { ui } = store.getState();
     if (ui.mode !== 'nets') return;
-    const target = event.target as Element | null;
     const row = target?.closest<HTMLElement>('[data-net-pin]') ?? null;
     if (!row || !modePanel.contains(row)) return;
     const related = event.relatedTarget as Node | null;
@@ -1203,9 +1357,20 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   });
 
   modePanel.addEventListener('mouseout', (event) => {
+    const target = event.target as Element | null;
+    const warningRow = target?.closest<HTMLElement>('[data-warning-key]') ?? null;
+    if (warningRow && modePanel.contains(warningRow)) {
+      const related = event.relatedTarget as Node | null;
+      if (related && warningRow.contains(related)) return;
+      const key = warningRow.dataset.warningKey ?? null;
+      const { ui } = store.getState();
+      if (key && ui.hoverWarningKey === key) {
+        store.updateUI({ hoverWarningKey: null });
+      }
+      return;
+    }
     const { ui } = store.getState();
     if (ui.mode !== 'nets') return;
-    const target = event.target as Element | null;
     const row = target?.closest<HTMLElement>('[data-net-pin]') ?? null;
     if (!row || !modePanel.contains(row)) return;
     const related = event.relatedTarget as Node | null;
@@ -1234,6 +1399,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         adhocDraft: [],
         wireStart: null,
         hoverPinRef: null,
+        hoverWarningKey: null,
+        pinnedWarningKey: null,
       });
     });
   }
@@ -1318,6 +1485,9 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     };
     svg.setPointerCapture(event.pointerId);
     svg.classList.add('is-panning');
+    if (store.getState().ui.hoverPinRef !== null) {
+      store.updateUI({ hoverPinRef: null });
+    }
   }
 
   function cancelDragGesture(clearMessage = false): boolean {
@@ -1417,10 +1587,13 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
   function updateHoverFromEvent(event: PointerEvent): void {
     const { doc, ui } = store.getState();
+    const pinRef = pinRefFromTarget(event.target);
     if (ui.mode !== 'layout' || ui.tool === 'select') {
-      if (ui.hover !== null || ui.pointer !== null) {
-        store.updateUI({ hover: null, pointer: null });
-      }
+      const patch: Partial<UIState> = {};
+      if (ui.hover !== null) patch.hover = null;
+      if (ui.pointer !== null) patch.pointer = null;
+      if (ui.hoverPinRef !== pinRef) patch.hoverPinRef = pinRef;
+      if (Object.keys(patch).length > 0) store.updateUI(patch);
       return;
     }
     const logical = eventToLogical(event);
@@ -1436,10 +1609,12 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       (nextPointer !== null &&
         ui.pointer !== null &&
         (nextPointer.x !== ui.pointer.x || nextPointer.y !== ui.pointer.y));
-    if (!hoverChanged && !pointerChanged) return;
+    const probeChanged = ui.hoverPinRef !== pinRef;
+    if (!hoverChanged && !pointerChanged && !probeChanged) return;
     const patch: Partial<UIState> = {};
     if (hoverChanged) patch.hover = nextHover;
     if (pointerChanged) patch.pointer = nextPointer;
+    if (probeChanged) patch.hoverPinRef = pinRef;
     store.updateUI(patch);
   }
 
@@ -1553,6 +1728,7 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
           event.preventDefault();
           store.updateUI({
             selection: { kind: 'component', id: component.id },
+            hoverPinRef: null,
             message: null,
           });
           drag = {
@@ -1753,12 +1929,24 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
         hover: null,
         pointer: null,
         drag: null,
+        hoverWarningKey: null,
+        pinnedWarningKey: null,
         message: null,
       });
       return;
     }
-    if (ui.hoverPinRef !== null || ui.message !== null) {
-      store.updateUI({ hoverPinRef: null, message: null });
+    if (
+      ui.hoverPinRef !== null ||
+      ui.hoverWarningKey !== null ||
+      ui.pinnedWarningKey !== null ||
+      ui.message !== null
+    ) {
+      store.updateUI({
+        hoverPinRef: null,
+        hoverWarningKey: null,
+        pinnedWarningKey: null,
+        message: null,
+      });
     }
   }
 

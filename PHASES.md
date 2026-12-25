@@ -39,7 +39,7 @@ ready to commit. The next phase is the first unchecked item.
 - [x] **Phase 4 — Layout tools: ad-hoc parts and wires** · `feat: add ad-hoc component and wire layout tools`
 - [x] **Phase 5 — Layout tools: breaks and shortcuts** · `feat: add strip-break tool with drag-to-cut and keyboard shortcuts`
 - [x] **Phase 6 — Nets sidebar and pin assignment** · `feat: add nets mode with net sidebar and click-to-assign pins`
-- [ ] **Phase 7 — Checking UI, warnings, continuity probe** · `feat: add net statuses, warnings, short highlights and continuity probe`
+- [x] **Phase 7 — Checking UI, warnings, continuity probe** · `feat: add net statuses, warnings, short highlights and continuity probe`
 - [ ] **Phase 8 — Persistence: JSON save/load, autosave** · `feat: add versioned JSON save/load and browser autosave`
 - [ ] **Phase 9 — True-scale PNG export** · `feat: add true-scale PNG export`
 - [ ] **Phase 10 — Polish and v1 hardening** · `chore: polish UI, edge cases and docs for v1`
