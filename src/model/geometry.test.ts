@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { Board } from './types';
 import {
   boardExtent,
+  canonicalToLogical,
   holeAtPoint,
   holeCenter,
   holeKey,
   isHoleInBounds,
+  logicalDeltaToCanonicalDelta,
   logicalToCanonical,
   sameHole,
 } from './geometry';
@@ -144,6 +146,43 @@ describe('geometry', () => {
       expect(holeAtPoint(smallV, { x: 0, y: -0.6 })).toBeNull();
       expect(holeAtPoint(smallV, { x: 6.6, y: 0 })).toBeNull();
       expect(holeAtPoint(smallV, { x: 0, y: 10.6 })).toBeNull();
+    });
+  });
+
+  describe('logicalDeltaToCanonicalDelta', () => {
+    it('maps drawing deltas to canonical (strip, position) deltas horizontally', () => {
+      // Horizontal: x = position, y = strip.
+      expect(logicalDeltaToCanonicalDelta(horizontal, 3, 0)).toEqual({ ds: 0, dp: 3 });
+      expect(logicalDeltaToCanonicalDelta(horizontal, 0, 2)).toEqual({ ds: 2, dp: 0 });
+      expect(logicalDeltaToCanonicalDelta(horizontal, -1.5, 4)).toEqual({ ds: 4, dp: -1.5 });
+    });
+
+    it('inverts the x axis vertically: x = strips − 1 − strip, y = position', () => {
+      expect(logicalDeltaToCanonicalDelta(vertical, 3, 0)).toEqual({ ds: -3, dp: 0 });
+      expect(logicalDeltaToCanonicalDelta(vertical, 0, 2)).toEqual({ ds: 0, dp: 2 });
+      expect(logicalDeltaToCanonicalDelta(vertical, -2, -5)).toEqual({ ds: 2, dp: -5 });
+    });
+
+    it('agrees with logicalToCanonical on finite moves in both orientations', () => {
+      for (const board of [smallH, smallV]) {
+        const start = { strip: 2, position: 3 };
+        const startLogical = holeCenter(board, start);
+        const target = { strip: 5, position: 6 };
+        const targetLogical = holeCenter(board, target);
+        const delta = logicalDeltaToCanonicalDelta(
+          board,
+          targetLogical.x - startLogical.x,
+          targetLogical.y - startLogical.y,
+        );
+        expect(delta).toEqual({ ds: target.strip - start.strip, dp: target.position - start.position });
+        const moved = canonicalToLogical(
+          board,
+          start.strip + delta.ds,
+          start.position + delta.dp,
+        );
+        expect(moved.x).toBeCloseTo(targetLogical.x, 10);
+        expect(moved.y).toBeCloseTo(targetLogical.y, 10);
+      }
     });
   });
 

@@ -21,6 +21,19 @@ export function createId(prefix: string): string {
   return `${prefix}${idCounter}`;
 }
 
+/**
+ * Create a new ID with `prefix` that does not collide with any ID in `used`.
+ * Needed when the session starts from a fixture or loaded document whose IDs
+ * were not produced by this session's counter (e.g. the demo fixture's c1…c8).
+ * The counter keeps advancing past collisions, so returned IDs are never reused.
+ */
+export function createUniqueId(prefix: string, used: Iterable<string>): string {
+  const taken = used instanceof Set ? used : new Set(used);
+  let id = createId(prefix);
+  while (taken.has(id)) id = createId(prefix);
+  return id;
+}
+
 /** A fresh board with the default dimensions and orientation. */
 export function createDefaultBoard(): Board {
   return {

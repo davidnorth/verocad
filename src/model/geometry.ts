@@ -79,6 +79,21 @@ export function logicalToCanonical(board: BoardLike, point: Point): CanonicalPoi
   return { strip: point.y, position: point.x };
 }
 
+/**
+ * Convert a delta in drawing coordinates (hole units) to a delta in canonical
+ * (strip, position) coordinates. Used when snapping drags to whole-hole moves.
+ */
+export function logicalDeltaToCanonicalDelta(
+  board: BoardLike,
+  dx: number,
+  dy: number,
+): { ds: number; dp: number } {
+  if (board.orientation === 'vertical') {
+    return { ds: dx === 0 ? 0 : -dx, dp: dy === 0 ? 0 : dy };
+  }
+  return { ds: dy === 0 ? 0 : dy, dp: dx === 0 ? 0 : dx };
+}
+
 /** Drawing coordinates of a hole's centre, in hole units. */
 export function holeCenter(board: BoardLike, hole: HoleRef): Point {
   return canonicalToLogical(board, hole.strip, hole.position);

@@ -1,24 +1,52 @@
-import type { VerocadDocument } from '../model/types';
+import type { ComponentKind, HoleRef, VerocadDocument } from '../model/types';
+import type { TemplateType } from '../model/library';
 import type { Viewport } from '../render/viewport';
 
 /**
  * Small plain-TypeScript application store: `{ doc, ui, history }`.
  *
- * Every document edit goes through the single `setDocument` path. Undo/redo
- * history is represented here but populated in Phase 3; UI state is never
- * part of the document and never persisted.
+ * Every document edit goes through the single `setDocument` path, which pushes
+ * the previous document onto the undo stack (capped at HISTORY_LIMIT entries)
+ * and clears redo. UI state is never part of the document, never in history
+ * and never persisted.
  */
+
+export const HISTORY_LIMIT = 100;
 
 export type Mode = 'layout' | 'nets';
 
+/** Active placement tool; template tools map directly to their TemplateType. */
+export type Tool = 'select' | TemplateType;
+
+/** Identifies the currently selected document object. */
+export interface Selection {
+  kind: 'component' | 'wire' | 'cut';
+  id: string;
+}
+
+/** Hover state for tool previews (e.g. the hole under the pointer). */
+export interface HoverState {
+  hole: HoleRef;
+}
+
+/** Active drag preview: a component being moved by a snapped hole offset. */
+export interface DragUiState {
+  componentId: string;
+  offset: { ds: number; dp: number };
+}
+
 export interface UIState {
   mode: Mode;
-  /** Active placement tool; only 'select' until Phase 3. */
-  tool: string;
-  /** Selection placeholder; widened in Phase 3. */
-  selection: null;
-  /** Hover placeholder; widened for probe / net cross-highlight later. */
-  hover: null;
+  /** Active placement tool, or 'select'. */
+  tool: Tool;
+  /** Parameters of the active placement template (null for select). */
+  toolKind: ComponentKind | null;
+  /** Selected object, if any. */
+  selection: Selection | null;
+  /** Hole hovered while a placement tool is active. */
+  hover: HoverState | null;
+  /** Active component drag preview, once the pointer passes the drag threshold. */
+  drag: DragUiState | null;
   /** Board viewport (pixels per hole, translation in CSS pixels). */
   viewport: Viewport;
   activeNetId: string | null;
@@ -45,17 +73,25 @@ export type UIUpdate = Partial<UIState> | ((ui: UIState) => Partial<UIState>);
 export interface Store {
   getState(): AppState;
   subscribe(listener: Listener): () => void;
-  /** Single document commit path. Phase 3 will record undo history here. */
+  /** Single document commit path: pushes the previous doc onto undo, clears redo. */
   setDocument(next: DocumentUpdate): void;
   updateUI(patch: UIUpdate): void;
+  /** Undo one document edit; returns false when there is nothing to undo. */
+  undo(): boolean;
+  /** Redo one document edit; returns false when there is nothing to redo. */
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
 }
 
 export function createInitialUI(): UIState {
   return {
     mode: 'layout',
     tool: 'select',
+    toolKind: null,
     selection: null,
     hover: null,
+    drag: null,
     viewport: { scale: 20, tx: 0, ty: 0 },
     activeNetId: null,
     message: null,
@@ -89,8 +125,11 @@ export function createStore(initialDoc: VerocadDocument): Store {
     setDocument(next) {
       const doc = typeof next === 'function' ? next(state.doc) : next;
       if (doc === state.doc) return;
-      // Phase 3 inserts history bookkeeping here (single commit path).
-      state = { ...state, doc };
+      const past = [...state.history.past, state.doc];
+      if (past.length > HISTORY_LIMIT) {
+        past.splice(0, past.length - HISTORY_LIMIT);
+      }
+      state = { ...state, doc, history: { past, future: [] } };
       emit();
     },
 
@@ -98,6 +137,50 @@ export function createStore(initialDoc: VerocadDocument): Store {
       const next = typeof patch === 'function' ? patch(state.ui) : patch;
       state = { ...state, ui: { ...state.ui, ...next } };
       emit();
+    },
+
+    undo() {
+      const { past, future } = state.history;
+      if (past.length === 0) return false;
+      const previous = past[past.length - 1];
+      state = {
+        ...state,
+        doc: previous,
+        history: {
+          past: past.slice(0, -1),
+          future: [state.doc, ...future],
+        },
+      };
+      emit();
+      return true;
+    },
+
+    redo() {
+      const { past, future } = state.history;
+      if (future.length === 0) return false;
+      const nextDoc = future[0];
+      const nextPast = [...past, state.doc];
+      if (nextPast.length > HISTORY_LIMIT) {
+        nextPast.splice(0, nextPast.length - HISTORY_LIMIT);
+      }
+      state = {
+        ...state,
+        doc: nextDoc,
+        history: {
+          past: nextPast,
+          future: future.slice(1),
+        },
+      };
+      emit();
+      return true;
+    },
+
+    canUndo() {
+      return state.history.past.length > 0;
+    },
+
+    canRedo() {
+      return state.history.future.length > 0;
     },
   };
 }

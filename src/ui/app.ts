@@ -1,25 +1,72 @@
-import type { Orientation, VerocadDocument } from '../model/types';
-import { boardExtent } from '../model/geometry';
+import type {
+  Component,
+  ComponentKind,
+  HoleRef,
+  Orientation,
+  VerocadDocument,
+} from '../model/types';
+import {
+  boardExtent,
+  holeAtPoint,
+  logicalDeltaToCanonicalDelta,
+  type Point,
+} from '../model/geometry';
 import { resizeBoard, withOrientation } from '../model/board';
-import { createStore, type AppState, type Mode, type Store, type UIState } from '../store/store';
-import { renderBoardContent } from '../render/svg';
+import {
+  autoRef,
+  buildComponent,
+  componentPinsInBounds,
+  describeKind,
+  DIP_PIN_COUNT,
+  HEADER_1X_PIN_COUNT,
+  HEADER_2X_COLUMNS,
+  kindFromTemplate,
+  translateComponent,
+  type TemplateKindResult,
+  type TemplateType,
+} from '../model/library';
+import {
+  deleteComponent,
+  moveComponent,
+  placeComponent,
+  renameComponentRef,
+  renamePin,
+  rotateComponent,
+  setComponentColour,
+} from '../model/components';
+import {
+  createStore,
+  type AppState,
+  type Mode,
+  type Selection,
+  type Store,
+  type Tool,
+  type UIState,
+} from '../store/store';
+import {
+  renderBoardContent,
+  renderOverlayLayer,
+  type GhostPreview,
+  type OverlayState,
+} from '../render/svg';
+import { PALETTE } from '../render/palette';
 import {
   fitViewport,
   panViewport,
+  screenToLogical,
   viewportToViewBox,
   zoomViewportAt,
   type Size,
 } from '../render/viewport';
 
-const LAYOUT_PLACEHOLDER = `
-  <h2 class="panel-title">Layout</h2>
-  <p class="panel-copy">Component placement, wires and strip breaks arrive in the next phases. This board view is read-only for now.</p>
+const NETS_PLACEHOLDER = `
+  <section class="panel">
+    <h2 class="panel-title">Nets</h2>
+    <p class="panel-copy">The net list and click-to-assign pins arrive in Phase 6.</p>
+  </section>
 `;
 
-const NETS_PLACEHOLDER = `
-  <h2 class="panel-title">Nets</h2>
-  <p class="panel-copy">The net list and click-to-assign pins arrive in Phase 6.</p>
-`;
+type CountTemplate = 'dip' | 'header-1x' | 'header-2x';
 
 function shellMarkup(): string {
   return `
@@ -32,6 +79,8 @@ function shellMarkup(): string {
         </nav>
         <div class="topbar-spacer"></div>
         <span class="board-summary" id="board-summary"></span>
+        <button type="button" class="btn" id="undo-button" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" disabled>Undo</button>
+        <button type="button" class="btn" id="redo-button" title="Redo (Shift+Cmd/Ctrl+Z or Ctrl+Y)" aria-label="Redo" disabled>Redo</button>
         <button type="button" class="btn" id="orientation-toggle" title="Toggle orientation (rotate the whole design 90°)">Orientation: Horizontal</button>
         <button type="button" class="btn" id="fit-button" title="Zoom to fit the whole board">Fit</button>
       </header>
@@ -53,11 +102,11 @@ function shellMarkup(): string {
             </form>
             <p class="panel-hint">Ranges: 1–100 strips × 1–200 holes. Shrinking is refused if it would cut off placed content.</p>
           </section>
-          <section class="panel" id="mode-panel" aria-live="polite"></section>
+          <div class="mode-panels" id="mode-panel" aria-live="polite"></div>
         </aside>
         <main class="canvas-area" id="canvas-area">
           <svg id="board-svg" class="board-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Stripboard"></svg>
-          <div class="canvas-hint" aria-hidden="true">Scroll to zoom · Drag to pan</div>
+          <div class="canvas-hint" aria-hidden="true">Scroll to zoom · Drag background to pan</div>
           <div class="status-message" id="status-message" role="status" aria-live="polite" hidden></div>
         </main>
       </div>
@@ -71,6 +120,50 @@ function query<T extends Element>(root: ParentNode, selector: string): T {
   return element;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isCountTemplate(value: string | undefined): value is CountTemplate {
+  return value === 'dip' || value === 'header-1x' || value === 'header-2x';
+}
+
+function selectionExists(doc: VerocadDocument, selection: Selection | null): Selection | null {
+  if (!selection) return null;
+  if (selection.kind === 'component') {
+    return doc.components.some((component) => component.id === selection.id) ? selection : null;
+  }
+  if (selection.kind === 'wire') {
+    return doc.wires.some((wire) => wire.id === selection.id) ? selection : null;
+  }
+  return doc.cuts.some((cut) => cut.id === selection.id) ? selection : null;
+}
+
+interface PanGesture {
+  pointerId: number;
+  lastX: number;
+  lastY: number;
+  travel: number;
+  moved: boolean;
+  /** True for a plain click on the background in Layout/Select mode. */
+  clearSelectionOnClick: boolean;
+}
+
+interface DragGesture {
+  pointerId: number;
+  componentId: string;
+  startLogical: Point;
+  startClientX: number;
+  startClientY: number;
+  active: boolean;
+  offset: { ds: number; dp: number };
+}
+
 /** Mount the app shell and board view into `root`; returns the store. */
 export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store {
   root.innerHTML = shellMarkup();
@@ -81,6 +174,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
   const boardSummary = query<HTMLElement>(root, '#board-summary');
   const orientationButton = query<HTMLButtonElement>(root, '#orientation-toggle');
   const fitButton = query<HTMLButtonElement>(root, '#fit-button');
+  const undoButton = query<HTMLButtonElement>(root, '#undo-button');
+  const redoButton = query<HTMLButtonElement>(root, '#redo-button');
   const sizeForm = query<HTMLFormElement>(root, '#board-size-form');
   const stripsInput = query<HTMLInputElement>(root, '#board-strips');
   const holesInput = query<HTMLInputElement>(root, '#board-holes');
@@ -89,6 +184,13 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
 
   const store = createStore(initialDoc);
   let canvasSize: Size = { width: 0, height: 0 };
+
+  // Template picker values survive sidebar re-renders.
+  const templateCounts: Record<CountTemplate, string> = {
+    dip: String(DIP_PIN_COUNT.default),
+    'header-1x': String(HEADER_1X_PIN_COUNT.default),
+    'header-2x': String(HEADER_2X_COLUMNS.default),
+  };
 
   function measureCanvas(): boolean {
     const rect = canvasArea.getBoundingClientRect();
@@ -114,17 +216,211 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     return orientation === 'horizontal' ? 'Horizontal' : 'Vertical';
   }
 
+  function kindForTemplate(type: TemplateType): TemplateKindResult {
+    if (type === 'to92' || type === 'terminal') return kindFromTemplate(type);
+    const raw = templateCounts[type].trim();
+    const count = raw === '' ? Number.NaN : Number(raw);
+    return kindFromTemplate(type, count);
+  }
+
+  function toolButton(ui: UIState, tool: Tool, label: string, title: string): string {
+    const active = ui.tool === tool;
+    return `<button type="button" class="tool-btn${active ? ' is-active' : ''}" data-tool="${tool}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(title)}">${escapeHtml(label)}</button>`;
+  }
+
+  function toolsPanelMarkup(ui: UIState): string {
+    const countInput = (
+      type: CountTemplate,
+      range: { min: number; max: number; step: number },
+      label: string,
+    ): string =>
+      `<input class="input tool-count" type="number" inputmode="numeric" min="${range.min}" max="${range.max}" step="${range.step}" value="${escapeHtml(templateCounts[type])}" data-template-input="${type}" aria-label="${escapeHtml(label)}">`;
+
+    return `
+      <section class="panel">
+        <h2 class="panel-title">Layout tools</h2>
+        <div class="tool-grid">
+          ${toolButton(ui, 'select', 'Select', 'Select components; drag to move (Esc)')}
+        </div>
+        <div class="tool-row">
+          ${countInput('dip', DIP_PIN_COUNT, 'DIP pin count')}
+          ${toolButton(ui, 'dip', 'DIP-N', 'Place a DIP package anchored at pin 1')}
+        </div>
+        <div class="tool-row">
+          ${countInput('header-1x', HEADER_1X_PIN_COUNT, '1×N header pin count')}
+          ${toolButton(ui, 'header-1x', 'Header 1×N', 'Place a single-row header anchored at pin 1')}
+        </div>
+        <div class="tool-row">
+          ${countInput('header-2x', HEADER_2X_COLUMNS, '2×N header column count N')}
+          ${toolButton(ui, 'header-2x', 'Header 2×N', 'Place a two-row header; N is the number of columns')}
+        </div>
+        <div class="tool-row tool-row-pair">
+          ${toolButton(ui, 'to92', 'TO-92', 'Place a 3-pin TO-92 transistor')}
+          ${toolButton(ui, 'terminal', 'Terminal', 'Place a single-pin terminal')}
+        </div>
+        <p class="panel-hint">Pick a template, then click a hole to place pin 1. The tool stays active until Esc or Select.</p>
+      </section>
+    `;
+  }
+
+  function selectionPanelMarkup(doc: VerocadDocument, selection: Selection | null): string {
+    const component =
+      selection?.kind === 'component'
+        ? doc.components.find((item) => item.id === selection.id) ?? null
+        : null;
+    if (!component) {
+      return `
+        <section class="panel">
+          <h2 class="panel-title">Selection</h2>
+          <p class="panel-copy">Click a component on the board or in the list to select it.</p>
+          <p class="panel-hint">Drag a component to move it in whole-hole steps; R rotates, Delete deletes. Esc cancels or returns to Select.</p>
+        </section>
+      `;
+    }
+    const colour = component.colour ?? PALETTE.body;
+    return `
+      <section class="panel">
+        <h2 class="panel-title">Selection</h2>
+        <div class="selection-summary">
+          <span class="colour-swatch" style="background:${escapeHtml(colour)}" aria-hidden="true"></span>
+          <strong>${escapeHtml(component.ref)}</strong>
+          <span class="component-kind">${escapeHtml(describeKind(component.kind))}</span>
+        </div>
+        <div class="selection-actions">
+          <button type="button" class="btn btn-small" data-action="rotate" title="Rotate 90° clockwise about pin 1 (R)">Rotate (R)</button>
+          <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete component and remove its pins from nets (Delete)">Delete</button>
+        </div>
+        <p class="panel-hint">Drag on the board to move in whole-hole steps. R rotates about pin 1; Esc cancels a drag or returns to Select.</p>
+      </section>
+    `;
+  }
+
+  function componentEditorMarkup(component: Component): string {
+    const pins = component.pins
+      .map(
+        (pin, index) => `
+          <label class="pin-field">
+            <span class="pin-index">${index + 1}</span>
+            <input class="input pin-input" data-field="pin-name" data-pin-index="${index}" value="${escapeHtml(pin.name)}" autocomplete="off" spellcheck="false" aria-label="Pin ${index + 1} name">
+          </label>`,
+      )
+      .join('');
+    const colour = component.colour ?? PALETTE.body;
+    return `
+      <form class="component-editor" data-component-editor="${escapeHtml(component.id)}" novalidate>
+        <label class="field">
+          <span class="field-label">Reference</span>
+          <input class="input" data-field="ref" value="${escapeHtml(component.ref)}" autocomplete="off" spellcheck="false" aria-label="Reference for ${escapeHtml(component.ref)}">
+        </label>
+        <div class="field">
+          <span class="field-label">Pin names</span>
+          <div class="pin-grid">${pins}</div>
+        </div>
+        <div class="colour-row">
+          <label class="field colour-field">
+            <span class="field-label">Body colour</span>
+            <input class="input colour-input" type="color" data-field="colour" value="${escapeHtml(colour)}" aria-label="Body colour for ${escapeHtml(component.ref)}">
+          </label>
+          <button type="button" class="btn btn-small" data-action="reset-colour" title="Use the default body colour"${component.colour ? '' : ' disabled'}>Reset</button>
+        </div>
+      </form>
+    `;
+  }
+
+  function componentsPanelMarkup(
+    doc: VerocadDocument,
+    selection: Selection | null,
+  ): string {
+    const items = doc.components
+      .map((component) => {
+        const selected = selection?.kind === 'component' && selection.id === component.id;
+        const colour = component.colour ?? PALETTE.body;
+        const pinCount = component.pins.length;
+        const pinLabel = `${pinCount} pin${pinCount === 1 ? '' : 's'}`;
+        return `
+          <li class="component-item${selected ? ' is-selected' : ''}" data-component-item="${escapeHtml(component.id)}">
+            <button type="button" class="component-row" data-action="select-component" aria-pressed="${selected ? 'true' : 'false'}" title="Select ${escapeHtml(component.ref)}">
+              <span class="colour-swatch" style="background:${escapeHtml(colour)}" aria-hidden="true"></span>
+              <span class="component-ref">${escapeHtml(component.ref)}</span>
+              <span class="component-kind">${escapeHtml(describeKind(component.kind))}</span>
+              <span class="component-pincount">${pinLabel}</span>
+            </button>
+            ${selected ? componentEditorMarkup(component) : ''}
+          </li>
+        `;
+      })
+      .join('');
+    const body =
+      doc.components.length === 0
+        ? `<p class="panel-copy">No components yet. Pick a template above and click a hole on the board.</p>`
+        : `<ul class="component-list">${items}</ul>`;
+    return `
+      <section class="panel">
+        <h2 class="panel-title">Components <span class="panel-count">${doc.components.length}</span></h2>
+        ${body}
+      </section>
+    `;
+  }
+
+  function layoutPanelMarkup(state: AppState): string {
+    return (
+      toolsPanelMarkup(state.ui) +
+      selectionPanelMarkup(state.doc, state.ui.selection) +
+      componentsPanelMarkup(state.doc, state.ui.selection)
+    );
+  }
+
+  function computeGhost(state: AppState): GhostPreview | null {
+    const { doc, ui } = state;
+    if (ui.mode !== 'layout') return null;
+    if (ui.drag) {
+      const component = doc.components.find((item) => item.id === ui.drag!.componentId);
+      if (!component) return null;
+      const preview = translateComponent(component, ui.drag.offset.ds, ui.drag.offset.dp);
+      return { component: preview, valid: componentPinsInBounds(doc.board, preview) };
+    }
+    if (ui.toolKind && ui.hover) {
+      const preview = buildComponent(
+        ui.toolKind,
+        ui.hover.hole,
+        autoRef(doc, ui.toolKind),
+        'ghost',
+      );
+      return { component: preview, valid: componentPinsInBounds(doc.board, preview) };
+    }
+    return null;
+  }
+
+  function buildOverlays(state: AppState): OverlayState | undefined {
+    const ghost = computeGhost(state);
+    if (!state.ui.selection && !ghost) return undefined;
+    return { selected: state.ui.selection, ghost };
+  }
+
+  function overlaySignature(ui: UIState): string {
+    return JSON.stringify({
+      mode: ui.mode,
+      selection: ui.selection,
+      drag: ui.drag,
+      hover: ui.hover,
+      toolKind: ui.toolKind,
+    });
+  }
+
   // Render bookkeeping so pan/zoom do not rebuild the SVG content or sidebar.
   let renderedDoc: VerocadDocument | null = null;
-  let renderedMode: Mode | null = null;
+  let renderedOverlayKey: string | null = null;
+  let renderedSidebarKey: string | null = null;
+  let renderedSidebarDoc: VerocadDocument | null = null;
   let renderedMessage: string | null | undefined = undefined;
+  let renderedToolClass = '';
 
   function render(state: AppState): void {
-    const { doc, ui } = state;
+    const { doc, ui, history } = state;
+    const docChanged = renderedDoc !== doc;
 
-    if (renderedDoc !== doc) {
+    if (docChanged) {
       renderedDoc = doc;
-      svg.innerHTML = renderBoardContent(doc);
       setInputsFromDoc(doc);
       boardSummary.textContent = `${doc.board.strips} × ${doc.board.holesPerStrip}`;
       const label = orientationLabel(doc.board.orientation);
@@ -135,25 +431,52 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
       );
     }
 
+    const overlays = buildOverlays(state);
+    const overlayKey = overlaySignature(ui);
+    if (docChanged) {
+      renderedOverlayKey = overlayKey;
+      // Base layers are rebuilt only when the document changes; hover and drag
+      // previews update the trailing live overlays group on their own.
+      svg.innerHTML =
+        `<g data-live-base="true">${renderBoardContent(doc)}</g>` +
+        `<g data-live-overlays="true" pointer-events="none">${renderOverlayLayer(doc, overlays)}</g>`;
+    } else if (renderedOverlayKey !== overlayKey) {
+      renderedOverlayKey = overlayKey;
+      const liveOverlays = svg.querySelector<SVGGElement>('[data-live-overlays]');
+      if (liveOverlays) liveOverlays.innerHTML = renderOverlayLayer(doc, overlays);
+    }
+
     if (canvasSize.width > 0 && canvasSize.height > 0) {
       svg.setAttribute('width', String(canvasSize.width));
       svg.setAttribute('height', String(canvasSize.height));
       const box = viewportToViewBox(ui.viewport, canvasSize);
-      svg.setAttribute(
-        'viewBox',
-        `${box.x} ${box.y} ${box.width} ${box.height}`,
-      );
+      svg.setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
     }
 
-    if (renderedMode !== ui.mode) {
-      renderedMode = ui.mode;
+    undoButton.disabled = history.past.length === 0;
+    redoButton.disabled = history.future.length === 0;
+
+    const sidebarKey = `${ui.mode}|${ui.tool}|${ui.selection ? `${ui.selection.kind}:${ui.selection.id}` : ''}`;
+    if (renderedSidebarKey !== sidebarKey || renderedSidebarDoc !== doc) {
+      renderedSidebarKey = sidebarKey;
+      renderedSidebarDoc = doc;
       for (const button of modeButtons) {
         const active = button.dataset.mode === ui.mode;
         button.setAttribute('aria-selected', active ? 'true' : 'false');
         button.classList.toggle('is-active', active);
       }
-      modePanel.innerHTML = ui.mode === 'layout' ? LAYOUT_PLACEHOLDER : NETS_PLACEHOLDER;
+      modePanel.innerHTML =
+        ui.mode === 'layout' ? layoutPanelMarkup(state) : NETS_PLACEHOLDER;
     }
+
+    const toolClass =
+      ui.mode === 'layout' ? (ui.tool === 'select' ? 'tool-select' : 'tool-place') : 'tool-nets';
+    if (renderedToolClass !== toolClass) {
+      if (renderedToolClass) svg.classList.remove(renderedToolClass);
+      svg.classList.add(toolClass);
+      renderedToolClass = toolClass;
+    }
+    svg.classList.toggle('is-dragging', Boolean(ui.drag));
 
     if (renderedMessage !== ui.message) {
       renderedMessage = ui.message;
@@ -185,13 +508,261 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     });
   }
 
-  // Mode tabs (board stays read-only in Phase 2; only the shell swaps).
+  // ----- Component actions -------------------------------------------------
+
+  function tryPlaceAt(hole: HoleRef, kind: ComponentKind): void {
+    const { doc } = store.getState();
+    const result = placeComponent(doc, kind, hole);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    store.setDocument(result.doc);
+    store.updateUI({
+      selection: { kind: 'component', id: result.component.id },
+      message: null,
+    });
+  }
+
+  function rotateSelected(): void {
+    const { doc, ui } = store.getState();
+    if (ui.mode !== 'layout' || ui.selection?.kind !== 'component') return;
+    const result = rotateComponent(doc, ui.selection.id);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) store.setDocument(result.doc);
+    store.updateUI({ message: null });
+  }
+
+  function deleteSelected(): void {
+    const { doc, ui } = store.getState();
+    if (ui.mode !== 'layout' || ui.selection?.kind !== 'component') return;
+    const result = deleteComponent(doc, ui.selection.id);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    store.setDocument(result.doc);
+    store.updateUI({ selection: null, drag: null, hover: null, message: null });
+  }
+
+  function applyRenameRef(componentId: string, input: HTMLInputElement): void {
+    const { doc } = store.getState();
+    const result = renameComponentRef(doc, componentId, input.value);
+    if (!result.ok) {
+      const current = doc.components.find((item) => item.id === componentId);
+      if (current) input.value = current.ref;
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) {
+      store.setDocument(result.doc);
+    } else {
+      const current = doc.components.find((item) => item.id === componentId);
+      if (current) input.value = current.ref;
+    }
+    store.updateUI({ message: null });
+  }
+
+  function applyRenamePin(
+    componentId: string,
+    pinIndex: number,
+    input: HTMLInputElement,
+  ): void {
+    const { doc } = store.getState();
+    const result = renamePin(doc, componentId, pinIndex, input.value);
+    if (!result.ok) {
+      const component = doc.components.find((item) => item.id === componentId);
+      const pin = component?.pins[pinIndex];
+      if (pin) input.value = pin.name;
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) {
+      store.setDocument(result.doc);
+    } else {
+      const component = doc.components.find((item) => item.id === componentId);
+      const pin = component?.pins[pinIndex];
+      if (pin) input.value = pin.name;
+    }
+    store.updateUI({ message: null });
+  }
+
+  function applyColour(componentId: string, colour: string | undefined): void {
+    const { doc } = store.getState();
+    const result = setComponentColour(doc, componentId, colour);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) store.setDocument(result.doc);
+    store.updateUI({ message: null });
+  }
+
+  function activateTool(tool: Tool): void {
+    if (tool === 'select') {
+      cancelDragGesture(false);
+      store.updateUI({
+        tool: 'select',
+        toolKind: null,
+        hover: null,
+        drag: null,
+        message: null,
+      });
+      return;
+    }
+    const result = kindForTemplate(tool);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    cancelDragGesture(false);
+    store.updateUI({
+      tool,
+      toolKind: result.kind,
+      hover: null,
+      drag: null,
+      message: null,
+    });
+  }
+
+  function applyHistory(kind: 'undo' | 'redo'): void {
+    if (drag) cancelDragGesture(false);
+    const changed = kind === 'undo' ? store.undo() : store.redo();
+    if (!changed) return;
+    const { doc, ui } = store.getState();
+    store.updateUI({
+      drag: null,
+      hover: null,
+      selection: selectionExists(doc, ui.selection),
+      message: null,
+    });
+  }
+
+  // ----- Sidebar tool palette and component list ---------------------------
+
+  modePanel.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    if (!target) return;
+
+    const toolButtonEl = target.closest<HTMLButtonElement>('[data-tool]');
+    if (toolButtonEl) {
+      const tool = toolButtonEl.dataset.tool as Tool;
+      activateTool(tool);
+      return;
+    }
+
+    const actionButton = target.closest<HTMLButtonElement>('[data-action]');
+    if (!actionButton) return;
+    const action = actionButton.dataset.action;
+
+    if (action === 'select-component') {
+      const item = actionButton.closest<HTMLElement>('[data-component-item]');
+      const componentId = item?.dataset.componentItem;
+      if (!componentId) return;
+      store.updateUI({
+        selection: { kind: 'component', id: componentId },
+        message: null,
+      });
+      return;
+    }
+    if (action === 'rotate') {
+      rotateSelected();
+      return;
+    }
+    if (action === 'delete') {
+      deleteSelected();
+      return;
+    }
+    if (action === 'reset-colour') {
+      const item = actionButton.closest<HTMLElement>('[data-component-item]');
+      const selection = store.getState().ui.selection;
+      const selectedId = selection?.kind === 'component' ? selection.id : null;
+      const componentId = item?.dataset.componentItem ?? selectedId;
+      if (componentId) applyColour(componentId, undefined);
+    }
+  });
+
+  modePanel.addEventListener('input', (event) => {
+    const target = event.target as HTMLInputElement | null;
+    if (!target) return;
+    const templateType = target.dataset.templateInput;
+    if (!isCountTemplate(templateType)) return;
+    templateCounts[templateType] = target.value;
+    const { ui } = store.getState();
+    if (ui.tool === templateType) {
+      const result = kindForTemplate(templateType);
+      // While the count is mid-edit/invalid, clear the preview kind so no
+      // stale template ghost or placement can happen until it is valid again.
+      if (result.ok) store.updateUI({ toolKind: result.kind, message: null });
+      else if (ui.toolKind !== null) store.updateUI({ toolKind: null });
+    }
+  });
+
+  modePanel.addEventListener('change', (event) => {
+    const target = event.target as HTMLInputElement | null;
+    if (!target) return;
+
+    const templateType = target.dataset.templateInput;
+    if (isCountTemplate(templateType)) {
+      templateCounts[templateType] = target.value;
+      const { ui } = store.getState();
+      if (ui.tool === templateType) {
+        const result = kindForTemplate(templateType);
+        if (result.ok) store.updateUI({ toolKind: result.kind, message: null });
+        else store.updateUI({ message: result.error });
+      }
+      return;
+    }
+
+    const field = target.dataset.field;
+    if (field === 'ref') {
+      const item = target.closest<HTMLElement>('[data-component-item]');
+      if (item?.dataset.componentItem) applyRenameRef(item.dataset.componentItem, target);
+      return;
+    }
+    if (field === 'pin-name') {
+      const item = target.closest<HTMLElement>('[data-component-item]');
+      const pinIndex = Number(target.dataset.pinIndex);
+      if (item?.dataset.componentItem && Number.isInteger(pinIndex)) {
+        applyRenamePin(item.dataset.componentItem, pinIndex, target);
+      }
+      return;
+    }
+    if (field === 'colour') {
+      const item = target.closest<HTMLElement>('[data-component-item]');
+      if (item?.dataset.componentItem) applyColour(item.dataset.componentItem, target.value);
+    }
+  });
+
+  modePanel.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const target = event.target as HTMLInputElement | null;
+    if (!target || target.tagName !== 'INPUT') return;
+    if (target.dataset.templateInput || target.dataset.field) {
+      event.preventDefault();
+      target.blur();
+    }
+  });
+
+  modePanel.addEventListener('submit', (event) => {
+    event.preventDefault();
+  });
+
+  // ----- Mode tabs, history buttons, board edits ---------------------------
+
   for (const button of modeButtons) {
     button.addEventListener('click', () => {
       const mode: Mode = button.dataset.mode === 'nets' ? 'nets' : 'layout';
-      store.updateUI({ mode, message: null });
+      if (drag) cancelDragGesture(false);
+      store.updateUI({ mode, message: null, hover: null, drag: null });
     });
   }
+
+  undoButton.addEventListener('click', () => applyHistory('undo'));
+  redoButton.addEventListener('click', () => applyHistory('redo'));
 
   // Orientation toggle: flip board.orientation and rigidly rotate everything.
   orientationButton.addEventListener('click', () => {
@@ -224,6 +795,8 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     fitToCanvas({ message: null });
   });
 
+  // ----- Board viewport and pointer interactions ---------------------------
+
   // Wheel zoom around the pointer, clamped by the viewport helper.
   svg.addEventListener(
     'wheel',
@@ -242,36 +815,319 @@ export function createApp(root: HTMLElement, initialDoc: VerocadDocument): Store
     { passive: false },
   );
 
-  // Drag pan on the canvas background.
-  let pan: { pointerId: number; lastX: number; lastY: number } | null = null;
+  let pan: PanGesture | null = null;
+  let drag: DragGesture | null = null;
+
+  function eventToLogical(event: { clientX: number; clientY: number }): Point {
+    const rect = svg.getBoundingClientRect();
+    const { viewport } = store.getState().ui;
+    return screenToLogical(viewport, {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    });
+  }
+
+  function beginPan(event: PointerEvent, clearSelectionOnClick: boolean): void {
+    pan = {
+      pointerId: event.pointerId,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      travel: 0,
+      moved: false,
+      clearSelectionOnClick,
+    };
+    svg.setPointerCapture(event.pointerId);
+    svg.classList.add('is-panning');
+  }
+
+  function cancelDragGesture(clearMessage = false): boolean {
+    if (!drag) return false;
+    const gesture = drag;
+    drag = null;
+    if (svg.hasPointerCapture(gesture.pointerId)) {
+      svg.releasePointerCapture(gesture.pointerId);
+    }
+    store.updateUI(clearMessage ? { drag: null, message: null } : { drag: null });
+    return true;
+  }
+
+  function finishDrag(event: PointerEvent, cancelled: boolean): void {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const gesture = drag;
+    drag = null;
+    if (svg.hasPointerCapture(gesture.pointerId)) {
+      svg.releasePointerCapture(gesture.pointerId);
+    }
+    if (!gesture.active || cancelled) {
+      if (store.getState().ui.drag !== null) store.updateUI({ drag: null });
+      return;
+    }
+    if (gesture.offset.ds === 0 && gesture.offset.dp === 0) {
+      store.updateUI({ drag: null, message: null });
+      return;
+    }
+    const { doc } = store.getState();
+    const result = moveComponent(
+      doc,
+      gesture.componentId,
+      gesture.offset.ds,
+      gesture.offset.dp,
+    );
+    // Clear the preview before committing so the ghost is never offset twice.
+    store.updateUI({ drag: null, message: result.ok ? null : result.error });
+    if (result.ok && result.doc !== doc) store.setDocument(result.doc);
+  }
+
+  function endPan(event: PointerEvent, cancelled: boolean): void {
+    if (!pan || event.pointerId !== pan.pointerId) return;
+    const gesture = pan;
+    pan = null;
+    if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+    svg.classList.remove('is-panning');
+    if (!cancelled && !gesture.moved && gesture.clearSelectionOnClick) {
+      const { ui } = store.getState();
+      if (ui.selection !== null) store.updateUI({ selection: null });
+    }
+  }
+
+  function updateHoverFromEvent(event: PointerEvent): void {
+    const { doc, ui } = store.getState();
+    if (ui.mode === 'layout' && ui.tool !== 'select' && ui.toolKind) {
+      const logical = eventToLogical(event);
+      const hole = holeAtPoint(doc.board, logical);
+      if (hole) {
+        const current = ui.hover?.hole;
+        if (
+          !current ||
+          current.strip !== hole.strip ||
+          current.position !== hole.position
+        ) {
+          store.updateUI({ hover: { hole } });
+        }
+      } else if (ui.hover !== null) {
+        store.updateUI({ hover: null });
+      }
+    } else if (ui.hover !== null) {
+      store.updateUI({ hover: null });
+    }
+  }
 
   svg.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 && event.button !== 1) return;
-    pan = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
-    svg.setPointerCapture(event.pointerId);
-    svg.classList.add('is-panning');
+    const { doc, ui } = store.getState();
+    const logical = eventToLogical(event);
+
+    // Middle button always pans.
+    if (event.button === 1) {
+      beginPan(event, false);
+      event.preventDefault();
+      return;
+    }
+
+    if (ui.mode === 'layout') {
+      if (ui.tool !== 'select') {
+        // Re-read the picker count so an invalid size is rejected with a
+        // message even if the input's change event has not fired yet.
+        const kindResult = kindForTemplate(ui.tool);
+        if (!kindResult.ok) {
+          event.preventDefault();
+          store.updateUI({ message: kindResult.error });
+          return;
+        }
+        const hole = holeAtPoint(doc.board, logical);
+        if (hole) {
+          event.preventDefault();
+          tryPlaceAt(hole, kindResult.kind);
+          return;
+        }
+        // Outside the board: allow panning while a placement tool is active.
+        beginPan(event, false);
+        event.preventDefault();
+        return;
+      }
+
+      const target = event.target as Element | null;
+      const componentEl = target?.closest?.('[data-component-id]') ?? null;
+      if (componentEl && svg.contains(componentEl)) {
+        const componentId = componentEl.getAttribute('data-component-id');
+        const component = componentId
+          ? doc.components.find((item) => item.id === componentId)
+          : undefined;
+        if (component) {
+          event.preventDefault();
+          store.updateUI({
+            selection: { kind: 'component', id: component.id },
+            message: null,
+          });
+          drag = {
+            pointerId: event.pointerId,
+            componentId: component.id,
+            startLogical: logical,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            active: false,
+            offset: { ds: 0, dp: 0 },
+          };
+          svg.setPointerCapture(event.pointerId);
+          return;
+        }
+      }
+
+      // Background: pan; a plain click clears the selection on pointer-up.
+      beginPan(event, true);
+      event.preventDefault();
+      return;
+    }
+
+    // Nets mode board is read-only in this phase: pan only.
+    beginPan(event, false);
     event.preventDefault();
   });
 
   svg.addEventListener('pointermove', (event) => {
-    if (!pan || event.pointerId !== pan.pointerId) return;
-    const dx = event.clientX - pan.lastX;
-    const dy = event.clientY - pan.lastY;
-    pan.lastX = event.clientX;
-    pan.lastY = event.clientY;
-    if (dx === 0 && dy === 0) return;
-    const { viewport } = store.getState().ui;
-    store.updateUI({ viewport: panViewport(viewport, dx, dy) });
+    if (drag && event.pointerId === drag.pointerId) {
+      const gesture = drag;
+      const { doc, ui } = store.getState();
+      const component = doc.components.find((item) => item.id === gesture.componentId);
+      if (!component) {
+        cancelDragGesture(false);
+        return;
+      }
+      if (!gesture.active) {
+        const dxPx = event.clientX - gesture.startClientX;
+        const dyPx = event.clientY - gesture.startClientY;
+        if (Math.hypot(dxPx, dyPx) < 4) return;
+      }
+      const logical = eventToLogical(event);
+      const delta = logicalDeltaToCanonicalDelta(
+        doc.board,
+        logical.x - gesture.startLogical.x,
+        logical.y - gesture.startLogical.y,
+      );
+      const ds = Math.round(delta.ds);
+      const dp = Math.round(delta.dp);
+      const changed = ds !== gesture.offset.ds || dp !== gesture.offset.dp;
+      gesture.active = true;
+      gesture.offset = { ds, dp };
+      if (changed || ui.drag === null) {
+        store.updateUI({
+          drag: { componentId: gesture.componentId, offset: { ds, dp } },
+          hover: null,
+        });
+      }
+      return;
+    }
+
+    if (pan && event.pointerId === pan.pointerId) {
+      const gesture = pan;
+      const dx = event.clientX - gesture.lastX;
+      const dy = event.clientY - gesture.lastY;
+      gesture.lastX = event.clientX;
+      gesture.lastY = event.clientY;
+      if (dx === 0 && dy === 0) return;
+      gesture.travel += Math.abs(dx) + Math.abs(dy);
+      if (gesture.travel > 3) gesture.moved = true;
+      const { viewport } = store.getState().ui;
+      store.updateUI({ viewport: panViewport(viewport, dx, dy) });
+      return;
+    }
+
+    if (event.buttons !== 0) return;
+    updateHoverFromEvent(event);
   });
 
-  function endPan(event: PointerEvent): void {
-    if (!pan || event.pointerId !== pan.pointerId) return;
-    pan = null;
-    if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
-    svg.classList.remove('is-panning');
-  }
-  svg.addEventListener('pointerup', endPan);
-  svg.addEventListener('pointercancel', endPan);
+  svg.addEventListener('pointerup', (event) => {
+    if (drag && event.pointerId === drag.pointerId) {
+      finishDrag(event, false);
+      return;
+    }
+    if (pan && event.pointerId === pan.pointerId) {
+      endPan(event, false);
+    }
+  });
+
+  svg.addEventListener('pointercancel', (event) => {
+    if (drag && event.pointerId === drag.pointerId) {
+      finishDrag(event, true);
+      return;
+    }
+    if (pan && event.pointerId === pan.pointerId) {
+      endPan(event, true);
+    }
+  });
+
+  svg.addEventListener('pointerleave', () => {
+    if (drag || pan) return;
+    const { ui } = store.getState();
+    if (ui.hover !== null) store.updateUI({ hover: null });
+  });
+
+  // ----- Keyboard shortcuts -------------------------------------------------
+
+  window.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null;
+    const editing =
+      !!target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+
+    if (editing) {
+      if (event.key === 'Escape' && target) target.blur();
+      return;
+    }
+
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod) {
+      const key = event.key.toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) applyHistory('redo');
+        else applyHistory('undo');
+        return;
+      }
+      if (key === 'y') {
+        event.preventDefault();
+        applyHistory('redo');
+        return;
+      }
+      return;
+    }
+
+    const { ui } = store.getState();
+
+    if (event.key === 'Escape') {
+      if (drag) {
+        cancelDragGesture(true);
+        return;
+      }
+      if (ui.mode === 'layout') {
+        store.updateUI({
+          tool: 'select',
+          toolKind: null,
+          hover: null,
+          drag: null,
+          message: null,
+        });
+      }
+      return;
+    }
+
+    if (ui.mode !== 'layout') return;
+
+    if ((event.key === 'r' || event.key === 'R') && !event.altKey) {
+      rotateSelected();
+      return;
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (ui.selection?.kind === 'component') {
+        event.preventDefault();
+        deleteSelected();
+      }
+    }
+  });
 
   return store;
 }

@@ -260,6 +260,70 @@ describe('SVG board renderer', () => {
     expect(cutSelected).toContain('data-selected-cut="k1"');
   });
 
+  it('renders ghost previews in the overlays layer, in ghost or short colour', () => {
+    const doc = makeDoc();
+    const ghostComponent: Component = {
+      id: 'ghost',
+      ref: 'U1',
+      kind: { type: 'dip', pinCount: 4 },
+      body: { strip: 0.35, position: 0.35, width: 2.3, height: 2.3 },
+      pins: [
+        { name: '1', hole: { strip: 1, position: 1 } },
+        { name: '2', hole: { strip: 1, position: 2 } },
+        { name: '3', hole: { strip: 2, position: 2 } },
+        { name: '4', hole: { strip: 2, position: 1 } },
+      ],
+    };
+
+    expect(renderBoardContent(doc, { ghost: null })).not.toContain('data-layer="overlays"');
+
+    const valid = renderBoardContent(doc, {
+      ghost: { component: ghostComponent, valid: true },
+    });
+    const overlaysStart = valid.indexOf('data-layer="overlays"');
+    expect(overlaysStart).toBeGreaterThan(valid.indexOf('data-layer="pins"'));
+    const overlays = valid.slice(overlaysStart);
+    expect(overlays).toContain('data-ghost="valid"');
+    expect(overlays).toContain('data-ghost-ref="U1"');
+    expect(overlays).toContain(`fill="${PALETTE.ghost}"`);
+    expect(overlays).not.toContain(`stroke="${PALETTE.short}"`);
+    // Four ghost pins plus the ghost body rect and label.
+    expect(countOccurrences(overlays, '<circle')).toBe(4);
+    expect(overlays).toContain('stroke-dasharray');
+
+    const invalid = renderBoardContent(doc, {
+      ghost: { component: ghostComponent, valid: false },
+    });
+    const invalidOverlays = invalid.slice(invalid.indexOf('data-layer="overlays"'));
+    expect(invalidOverlays).toContain('data-ghost="invalid"');
+    expect(invalidOverlays).toContain(`fill="${PALETTE.short}"`);
+    expect(invalidOverlays).toContain(`stroke="${PALETTE.short}"`);
+    expect(invalidOverlays).not.toContain(`fill="${PALETTE.ghost}"`);
+
+    // A ghost can appear without a selection and a selection without a ghost.
+    const both = renderBoardContent(makeDoc({ components: [component] }), {
+      selected: { kind: 'component', id: 'c1' },
+      ghost: { component: ghostComponent, valid: true },
+    });
+    expect(both).toContain('data-selected-component="c1"');
+    expect(both).toContain('data-ghost="valid"');
+
+    // Terminals have no ghost label.
+    const terminalGhost: Component = {
+      id: 'ghost',
+      ref: 'T1',
+      kind: { type: 'terminal' },
+      body: { strip: 0.55, position: 1.55, width: 0.9, height: 0.9 },
+      pins: [{ name: '1', hole: { strip: 1, position: 2 } }],
+    };
+    const terminalOverlays = renderBoardContent(doc, {
+      ghost: { component: terminalGhost, valid: true },
+    });
+    const terminalSlice = terminalOverlays.slice(terminalOverlays.indexOf('data-layer="overlays"'));
+    expect(terminalSlice).toContain('data-ghost-ref="T1"');
+    expect(terminalSlice).not.toContain('font-weight="600"');
+  });
+
   it('renders the demo fixture with every layer and no overlays', () => {
     const content = renderBoardContent(createDemoDocument());
     for (const name of ['board', 'strips', 'holes', 'breaks', 'wires', 'bodies', 'pins']) {

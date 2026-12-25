@@ -3,6 +3,7 @@ import {
   createDefaultBoard,
   createEmptyDocument,
   createId,
+  createUniqueId,
   DEFAULT_HOLES_PER_STRIP,
   DEFAULT_ORIENTATION,
   DEFAULT_STRIPS,
@@ -59,5 +60,22 @@ describe('createId', () => {
     expect(ids[4]).toMatch(/^n\d+$/);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.every((id) => id.length <= 8)).toBe(true);
+  });
+
+  it('createUniqueId skips ids already used by a loaded or fixture document', () => {
+    // Simulate a document whose ids came from outside this session's counter.
+    const used = new Set(Array.from({ length: 300 }, (_, index) => `c${index + 1}`));
+    const id = createUniqueId('c', used);
+    expect(id).toMatch(/^c\d+$/);
+    expect(used.has(id)).toBe(false);
+
+    const usedAfter = new Set([...used, id]);
+    const next = createUniqueId('c', usedAfter);
+    expect(next).not.toBe(id);
+    expect(usedAfter.has(next)).toBe(false);
+
+    // Also works with a plain iterable, not just a Set.
+    const fromArray = createUniqueId('w', ['w1', 'w2', 'w3']);
+    expect(['w1', 'w2', 'w3']).not.toContain(fromArray);
   });
 });

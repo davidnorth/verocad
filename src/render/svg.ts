@@ -32,6 +32,12 @@ export interface SelectionRef {
   id: string;
 }
 
+/** Tool ghost / drag preview showing where a component would be placed. */
+export interface GhostPreview {
+  component: Component;
+  valid: boolean;
+}
+
 /**
  * Optional overlay inputs. Every field is a hook for later phases; when no
  * overlay input is supplied the overlays layer is omitted entirely.
@@ -49,6 +55,8 @@ export interface OverlayState {
   shortWires?: ReadonlySet<string>;
   /** Current selection outline. */
   selected?: SelectionRef | null;
+  /** Ghost preview for a placement tool or a component drag. */
+  ghost?: GhostPreview | null;
 }
 
 export interface BoardSvgOptions {
@@ -210,6 +218,35 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
     }
   }
 
+  if (overlays.ghost) {
+    const { component, valid } = overlays.ghost;
+    const colour = valid ? PALETTE.ghost : PALETTE.short;
+    const rect = bodyLogicalRect(board, component.body);
+    const ghostParts: string[] = [
+      `<rect x="${num(rect.x)}" y="${num(rect.y)}" width="${num(rect.w)}" height="${num(rect.h)}" rx="${BODY_RADIUS}" fill="${colour}" fill-opacity="0.16" stroke="${colour}" stroke-width="0.08" stroke-dasharray="0.22 0.14"/>`,
+    ];
+    for (const pin of component.pins) {
+      const c = holeCenter(board, pin.hole);
+      ghostParts.push(
+        `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${PIN_RADIUS}" fill="${colour}" fill-opacity="0.35" stroke="${colour}" stroke-width="0.06" stroke-dasharray="0.14 0.1"/>`,
+      );
+    }
+    if (component.kind.type !== 'terminal') {
+      const center = canonicalToLogical(
+        board,
+        component.body.strip + component.body.height / 2,
+        component.body.position + component.body.width / 2,
+      );
+      const fontSize = clamp(Math.min(rect.w, rect.h) * 0.38, 0.24, 0.5);
+      ghostParts.push(
+        `<text x="${num(center.x)}" y="${num(center.y)}" fill="${colour}" font-family="${FONT_FAMILY}" font-size="${num(fontSize)}" font-weight="600" text-anchor="middle" dominant-baseline="central">${escapeXml(component.ref)}</text>`,
+      );
+    }
+    parts.push(
+      `<g data-ghost="${valid ? 'valid' : 'invalid'}" data-ghost-ref="${escapeXml(component.ref)}">${ghostParts.join('')}</g>`,
+    );
+  }
+
   const selected = overlays.selected;
   if (selected) {
     if (selected.kind === 'component') {
@@ -242,6 +279,18 @@ function renderOverlays(doc: VerocadDocument, overlays: OverlayState | undefined
 
   if (parts.length === 0) return '';
   return `<g data-layer="overlays" pointer-events="none">${parts.join('')}</g>`;
+}
+
+/**
+ * Overlay layer markup only (empty string when there is nothing to draw).
+ * The live canvas updates just this layer while hovering or dragging; the
+ * full layer stack in renderBoardContent includes the same markup.
+ */
+export function renderOverlayLayer(
+  doc: VerocadDocument,
+  overlays: OverlayState | undefined,
+): string {
+  return renderOverlays(doc, overlays);
 }
 
 /**
