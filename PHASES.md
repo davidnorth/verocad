@@ -7,35 +7,42 @@ runnable with green tests, and ends with exactly one commit.
 ## How to use this file (per session)
 
 1. Read `plan.md`, then this file, then the files named in the phase you are doing.
-2. Do **only** the next unchecked phase. Do not start the following phase in the same session.
+2. Do **only** the next unchecked phase (the first `- [ ]` item in Progress below). Do not
+   start the following phase in the same session.
 3. Work the numbers/logic out first; keep the model layer pure and tested.
 4. Run `npm test` and `npm run build`, and do the phase's manual check with `npm run dev`.
-5. Tick the phase's checkbox in the Progress table below.
+5. Tick the phase's checkbox in Progress (`- [ ]` → `- [x]`).
 6. Commit code, tests and the tick together with the listed commit message. Never commit
    `node_modules` or `dist`.
 7. If a phase has to change a locked convention below, update this file in the same commit
    and say so in the commit body. Do not silently diverge.
 
+When the user says **"Next phase"**, that means: read `plan.md` and this file, implement the
+first unchecked phase in Progress only, following the locked conventions, and finish with
+tests passing, the phase's manual check done, the checkbox ticked, and the phase's commit.
+If all phases are ticked, say v1 is complete and do not invent new work.
+
 Starting prompt for a fresh session:
 
-> Read plan.md and PHASES.md. Implement Phase N only, following the locked conventions.
+> Read plan.md and PHASES.md. Implement the next phase only, following the locked conventions.
 > Finish with tests passing, the manual check done, the checkbox ticked, and the phase commit.
 
 ## Progress
 
-| # | Phase | Commit message | Done |
-| --- | --- | --- | --- |
-| 0 | Plan and phase breakdown | `docs: add v1 plan and phased delivery breakdown` | [x] |
-| 1 | Foundation: scaffold, data model, solver | `feat: scaffold project with data model and connectivity solver` | [ ] |
-| 2 | Board view: SVG, viewport, orientation, board size | `feat: render board in SVG with zoom-to-fit, pan/zoom and orientation toggle` | [ ] |
-| 3 | Layout core: components, selection, undo/redo | `feat: add component placement, selection, editing and undo/redo` | [ ] |
-| 4 | Layout tools: ad-hoc parts and wires | `feat: add ad-hoc component and wire layout tools` | [ ] |
-| 5 | Layout tools: breaks and shortcuts | `feat: add strip-break tool with drag-to-cut and keyboard shortcuts` | [ ] |
-| 6 | Nets sidebar and pin assignment | `feat: add nets mode with net sidebar and click-to-assign pins` | [ ] |
-| 7 | Checking UI, warnings, continuity probe | `feat: add net statuses, warnings, short highlights and continuity probe` | [ ] |
-| 8 | Persistence: JSON save/load, autosave | `feat: add versioned JSON save/load and browser autosave` | [ ] |
-| 9 | True-scale PNG export | `feat: add true-scale PNG export` | [ ] |
-| 10 | Polish and v1 hardening | `chore: polish UI, edge cases and docs for v1` | [ ] |
+Todo list — tick a phase only when its tests pass, its manual check is done and everything is
+ready to commit. The next phase is the first unchecked item.
+
+- [x] **Phase 0 — Plan and phase breakdown** · `docs: add v1 plan and phased delivery breakdown`
+- [ ] **Phase 1 — Foundation: scaffold, data model, solver** · `feat: scaffold project with data model and connectivity solver`
+- [ ] **Phase 2 — Board view: SVG, viewport, orientation, board size** · `feat: render board in SVG with zoom-to-fit, pan/zoom and orientation toggle`
+- [ ] **Phase 3 — Layout core: components, selection, undo/redo** · `feat: add component placement, selection, editing and undo/redo`
+- [ ] **Phase 4 — Layout tools: ad-hoc parts and wires** · `feat: add ad-hoc component and wire layout tools`
+- [ ] **Phase 5 — Layout tools: breaks and shortcuts** · `feat: add strip-break tool with drag-to-cut and keyboard shortcuts`
+- [ ] **Phase 6 — Nets sidebar and pin assignment** · `feat: add nets mode with net sidebar and click-to-assign pins`
+- [ ] **Phase 7 — Checking UI, warnings, continuity probe** · `feat: add net statuses, warnings, short highlights and continuity probe`
+- [ ] **Phase 8 — Persistence: JSON save/load, autosave** · `feat: add versioned JSON save/load and browser autosave`
+- [ ] **Phase 9 — True-scale PNG export** · `feat: add true-scale PNG export`
+- [ ] **Phase 10 — Polish and v1 hardening** · `chore: polish UI, edge cases and docs for v1`
 
 ---
 
