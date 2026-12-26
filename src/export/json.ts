@@ -1,5 +1,6 @@
 import type {
   Board,
+  BodyMargins,
   BodyRect,
   Component,
   ComponentKind,
@@ -206,6 +207,34 @@ function parseHole(
   return { strip, position };
 }
 
+function parseBodyMargins(
+  value: unknown,
+  path: string,
+  errors: string[],
+): BodyMargins | null {
+  if (!isPlainObject(value)) {
+    errors.push(`${path}: must be an object with stripLow, stripHigh, positionLow and positionHigh.`);
+    return null;
+  }
+  let ok = true;
+  const read = (field: keyof BodyMargins): number | null => {
+    const result = readFinite(value[field], `${path}.${field}`, errors);
+    if (result === null) {
+      ok = false;
+      return null;
+    }
+    return result;
+  };
+  const stripLow = read('stripLow');
+  const stripHigh = read('stripHigh');
+  const positionLow = read('positionLow');
+  const positionHigh = read('positionHigh');
+  if (!ok || stripLow === null || stripHigh === null || positionLow === null || positionHigh === null) {
+    return null;
+  }
+  return { stripLow, stripHigh, positionLow, positionHigh };
+}
+
 function parseKind(
   value: unknown,
   path: string,
@@ -243,8 +272,16 @@ function parseKind(
       return { type: 'to92' };
     case 'terminal':
       return { type: 'terminal' };
-    case 'adhoc':
-      return { type: 'adhoc' };
+    case 'adhoc': {
+      if (value.bodyMargins === undefined) return { type: 'adhoc' };
+      const bodyMargins = parseBodyMargins(
+        value.bodyMargins,
+        `${path}.bodyMargins`,
+        errors,
+      );
+      if (bodyMargins === null) return null;
+      return { type: 'adhoc', bodyMargins };
+    }
     default:
       errors.push(`${path}.type: unknown component kind ${describeValue(type)}.`);
       return null;

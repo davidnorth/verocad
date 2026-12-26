@@ -119,6 +119,24 @@ describe('SVG board renderer', () => {
     expect(countOccurrences(breaks, '<line')).toBe(2);
   });
 
+  it('draws a between-holes break in the gap while keeping both adjacent holes', () => {
+    const doc = makeDoc({
+      board: { strips: 1, holesPerStrip: 5, orientation: 'horizontal' },
+      cuts: [{ id: 'k1', strip: 0, centre: 2.5, extent: 0.25 }],
+    });
+    const content = renderBoardContent(doc);
+    const strips = layerSlice(content, 'strips');
+    expect(countOccurrences(strips, '<rect')).toBe(2);
+    expect(strips).toContain('data-segment-start="-0.5" data-segment-end="2.25"');
+    expect(strips).toContain('data-segment-start="2.75" data-segment-end="4.5"');
+    expect(countOccurrences(layerSlice(content, 'holes'), '<circle')).toBe(5);
+
+    const breaks = layerSlice(content, 'breaks');
+    expect(breaks).toContain('data-cut-id="k1"');
+    expect(breaks).toContain('between positions 2 and 3');
+    expect(breaks).toContain('r="0.36"');
+  });
+
   it('draws wires with endpoint markers', () => {
     const doc = makeDoc({
       wires: [{ id: 'w1', a: { strip: 0, position: 1 }, b: { strip: 2, position: 3 } }],

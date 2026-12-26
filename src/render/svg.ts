@@ -512,16 +512,23 @@ export function renderBoardContent(
   }
   layers.push(`<g data-layer="holes">${holeParts.join('')}</g>`);
 
-  // 4. Break marks, centred on each cut interval.
+  // 4. Break marks, centred on each cut interval. Between-holes breaks use a
+  // slightly smaller mark so it stays inside the narrower copper gap.
   const breakParts: string[] = [];
   for (const cut of doc.cuts) {
     const c = canonicalToLogical(board, cut.strip, cut.centre);
+    const atHole = Math.abs(cut.centre - Math.round(cut.centre)) < 1e-9;
+    const arm = atHole ? BREAK_ARM : 0.22;
+    const hitRadius = atHole ? 0.5 : 0.36;
+    const location = atHole
+      ? `at position ${num(cut.centre)}`
+      : `between positions ${Math.floor(cut.centre)} and ${Math.ceil(cut.centre)}`;
     breakParts.push(
       `<g data-cut-id="${escapeXml(cut.id)}" stroke="${PALETTE.break}" stroke-width="0.09" stroke-linecap="round">` +
-        `<title>Break on strip ${cut.strip} at ${num(cut.centre)}</title>` +
-        `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.5" fill="transparent" stroke="none" pointer-events="all" data-cut-hit="true"/>` +
-        `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y - BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y + BREAK_ARM)}"/>` +
-        `<line x1="${num(c.x - BREAK_ARM)}" y1="${num(c.y + BREAK_ARM)}" x2="${num(c.x + BREAK_ARM)}" y2="${num(c.y - BREAK_ARM)}"/>` +
+        `<title>Break on strip ${cut.strip} ${location}</title>` +
+        `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="${hitRadius}" fill="transparent" stroke="none" pointer-events="all" data-cut-hit="true"/>` +
+        `<line x1="${num(c.x - arm)}" y1="${num(c.y - arm)}" x2="${num(c.x + arm)}" y2="${num(c.y + arm)}"/>` +
+        `<line x1="${num(c.x - arm)}" y1="${num(c.y + arm)}" x2="${num(c.x + arm)}" y2="${num(c.y - arm)}"/>` +
         `</g>`,
     );
   }

@@ -74,6 +74,39 @@ describe('shortcut mapping', () => {
     });
   });
 
+  it('maps arrow keys to whole-hole nudges and Shift+arrows to half-hole nudges', () => {
+    expect(resolveShortcut({ key: 'ArrowLeft' }, context())).toEqual({
+      type: 'nudge',
+      direction: 'left',
+      half: false,
+    });
+    expect(resolveShortcut({ key: 'ArrowRight' }, context())).toEqual({
+      type: 'nudge',
+      direction: 'right',
+      half: false,
+    });
+    expect(resolveShortcut({ key: 'ArrowUp' }, context())).toEqual({
+      type: 'nudge',
+      direction: 'up',
+      half: false,
+    });
+    expect(resolveShortcut({ key: 'ArrowDown' }, context())).toEqual({
+      type: 'nudge',
+      direction: 'down',
+      half: false,
+    });
+    expect(resolveShortcut({ key: 'ArrowRight', shift: true }, context())).toEqual({
+      type: 'nudge',
+      direction: 'right',
+      half: true,
+    });
+    expect(resolveShortcut({ key: 'ArrowRight' }, context('wire'))).toBeNull();
+    expect(resolveShortcut({ key: 'ArrowRight' }, assign)).toBeNull();
+    expect(
+      resolveShortcut({ key: 'ArrowRight' }, { editing: true, tool: 'select' }),
+    ).toBeNull();
+  });
+
   it('maps undo/redo and ignores other modified keys', () => {
     expect(resolveShortcut({ key: 'z', mod: true }, context())).toEqual({
       type: 'undo',
@@ -110,7 +143,7 @@ describe('shortcut mapping', () => {
       type: 'tool',
       tool: 'break',
     });
-    for (const key of ['r', 'Delete', 'Backspace', 'Enter']) {
+    for (const key of ['r', 'Delete', 'Backspace', 'Enter', 'ArrowLeft']) {
       expect(resolveShortcut({ key }, assign)).toBeNull();
     }
   });

@@ -1,4 +1,5 @@
 import type {
+  BodyMargins,
   BodyRect,
   Component,
   ComponentKind,
@@ -75,8 +76,16 @@ export function validateKind(kind: ComponentKind): string | null {
     }
     case 'to92':
     case 'terminal':
-    case 'adhoc':
       return null;
+    case 'adhoc': {
+      if (kind.bodyMargins !== undefined) {
+        const values = Object.values(kind.bodyMargins);
+        if (values.length !== 4 || values.some((value) => !Number.isFinite(value))) {
+          return 'Ad-hoc body margins must be finite numbers.';
+        }
+      }
+      return null;
+    }
   }
 }
 
@@ -162,11 +171,19 @@ export function autoRef(doc: Pick<VerocadDocument, 'components'>, kind: Componen
   return `${prefix}${n}`;
 }
 
-interface BodyMargins {
-  stripLow: number;
-  stripHigh: number;
-  positionLow: number;
-  positionHigh: number;
+export const ZERO_BODY_MARGINS: BodyMargins = {
+  stripLow: 0,
+  stripHigh: 0,
+  positionLow: 0,
+  positionHigh: 0,
+};
+
+/** Extra body margins for an ad-hoc part, or zeros when none are set. */
+export function getAdhocBodyMargins(kind: ComponentKind): BodyMargins {
+  if (kind.type !== 'adhoc' || kind.bodyMargins === undefined) {
+    return { ...ZERO_BODY_MARGINS };
+  }
+  return { ...kind.bodyMargins };
 }
 
 /** Per-template body margins around the pin bounding box, in hole units. */
@@ -182,8 +199,15 @@ function bodyMarginsForKind(kind: ComponentKind): BodyMargins {
       return { stripLow: 0.4, stripHigh: 1.4, positionLow: 0.75, positionHigh: 0.75 };
     case 'terminal':
       return { stripLow: 0.45, stripHigh: 0.45, positionLow: 0.45, positionHigh: 0.45 };
-    case 'adhoc':
-      return { stripLow: 0.65, stripHigh: 0.65, positionLow: 0.45, positionHigh: 0.45 };
+    case 'adhoc': {
+      const extra = getAdhocBodyMargins(kind);
+      return {
+        stripLow: 0.65 + extra.stripLow,
+        stripHigh: 0.65 + extra.stripHigh,
+        positionLow: 0.45 + extra.positionLow,
+        positionHigh: 0.45 + extra.positionHigh,
+      };
+    }
   }
 }
 
@@ -330,9 +354,28 @@ export function translateComponent(component: Component, ds: number, dp: number)
 }
 
 /**
+ * Rotate an ad-hoc kind's extra body margins with its pins. Under
+ * (ds, dp) → (dp, −ds), old position sides become new strip sides and old
+ * strip sides become the opposite new position sides.
+ */
+function rotateKindAboutPin1(kind: ComponentKind): ComponentKind {
+  if (kind.type !== 'adhoc' || kind.bodyMargins === undefined) return kind;
+  const margins = kind.bodyMargins;
+  return {
+    type: 'adhoc',
+    bodyMargins: {
+      stripLow: margins.positionLow,
+      stripHigh: margins.positionHigh,
+      positionLow: margins.stripHigh,
+      positionHigh: margins.stripLow,
+    },
+  };
+}
+
+/**
  * Rotate 90° clockwise in horizontal view about pin 1: each pin offset
  * (ds, dp) from pin 1 becomes (dp, −ds). Pin 1 stays fixed; the body is
- * recomputed from the rotated pin bounds.
+ * recomputed from the rotated pin bounds (extra ad-hoc margins rotate too).
  */
 export function rotateComponentAboutPin1(component: Component): Component {
   if (component.pins.length === 0) return component;
@@ -345,10 +388,12 @@ export function rotateComponentAboutPin1(component: Component): Component {
       hole: { strip: origin.strip + dp, position: origin.position - ds },
     };
   });
+  const kind = rotateKindAboutPin1(component.kind);
   return {
     ...component,
+    kind,
     pins,
-    body: deriveBody(component.kind, pins),
+    body: deriveBody(kind, pins),
   };
 }
 

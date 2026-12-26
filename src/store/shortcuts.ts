@@ -13,8 +13,10 @@ import type { Tool } from './store';
  * - Undo/redo and `?` help work everywhere; Escape cancels/returns to Select.
  * - Tool shortcuts: V Select, A Ad-hoc, W Wire, B Break.
  * - View: X toggles X-ray (transparent bodies), C toggles the mirrored copper-side view.
- * - Layout actions: R rotate, Delete/Backspace delete selection; in the
- *   ad-hoc tool Enter finishes and Backspace removes the last draft pin.
+ * - Layout actions: R rotate, Delete/Backspace delete selection, arrow keys
+ *   nudge the selected object in whole-hole steps (Shift+arrows nudge breaks
+ *   in half-hole steps); in the ad-hoc tool Enter finishes and Backspace
+ *   removes the last draft pin.
  * - While the net pin-assignment tool is active, tool letters switch back to a
  *   layout tool but rotate/delete/ad-hoc editing commands are ignored.
  * - Modifier combinations other than undo/redo are ignored.
@@ -32,6 +34,8 @@ export interface ShortcutContext {
   tool: Tool;
 }
 
+export type NudgeDirection = 'left' | 'right' | 'up' | 'down';
+
 export type ShortcutCommand =
   | { type: 'blur-input' }
   | { type: 'undo' }
@@ -40,6 +44,7 @@ export type ShortcutCommand =
   | { type: 'finish-adhoc' }
   | { type: 'adhoc-backspace' }
   | { type: 'rotate' }
+  | { type: 'nudge'; direction: NudgeDirection; half: boolean }
   | { type: 'delete' }
   | { type: 'help' }
   | { type: 'toggle-xray' }
@@ -89,6 +94,20 @@ export function resolveShortcut(
   if (key === 'w') return { type: 'tool', tool: 'wire' };
   if (key === 'b') return { type: 'tool', tool: 'break' };
   if (key === 'r') return { type: 'rotate' };
+  if (context.tool === 'select') {
+    if (input.key === 'ArrowLeft') {
+      return { type: 'nudge', direction: 'left', half: input.shift === true };
+    }
+    if (input.key === 'ArrowRight') {
+      return { type: 'nudge', direction: 'right', half: input.shift === true };
+    }
+    if (input.key === 'ArrowUp') {
+      return { type: 'nudge', direction: 'up', half: input.shift === true };
+    }
+    if (input.key === 'ArrowDown') {
+      return { type: 'nudge', direction: 'down', half: input.shift === true };
+    }
+  }
   if (input.key === 'Delete' || input.key === 'Backspace') {
     return { type: 'delete' };
   }

@@ -15,6 +15,38 @@ import type { EditResult } from './components';
  */
 
 export const AT_HOLE_CUT_EXTENT = 0.5;
+/**
+ * Half-width of a break centred between two adjacent holes. The interval
+ * [k + 0.25, k + 0.75] breaks only the span between holes k and k+1 while
+ * leaving both holes live.
+ */
+export const BETWEEN_HOLE_CUT_EXTENT = 0.25;
+
+const CENTRE_EPS = 1e-9;
+
+/** Snap a break centre to the nearest half-hole slot. */
+export function snapCutCentre(centre: number): number {
+  return Math.round(centre * 2) / 2;
+}
+
+/**
+ * Canonical extent for a break centred at `centre`: 0.5 at a hole (integer
+ * centre) and 0.25 between holes (half-integer centre).
+ */
+export function cutExtentForCentre(centre: number): number {
+  return Math.abs(centre - Math.round(centre)) < CENTRE_EPS
+    ? AT_HOLE_CUT_EXTENT
+    : BETWEEN_HOLE_CUT_EXTENT;
+}
+
+/** True when a snapped break centre lies along the strip (0 … holes − 1). */
+export function isCutCentreInBounds(holesPerStrip: number, centre: number): boolean {
+  return (
+    Number.isFinite(centre) &&
+    centre >= -CENTRE_EPS &&
+    centre <= holesPerStrip - 1 + CENTRE_EPS
+  );
+}
 
 /** The existing cut whose interval covers a hole, if any. */
 export function cutCoveringHole(
@@ -200,6 +232,58 @@ export function toggleCuts(
     doc: { ...doc, cuts: [...remaining, ...added] },
     added,
     removed,
+  };
+}
+
+/**
+ * Move a break along its strip to the nearest half-hole slot. The centre is
+ * snapped to the 0.5-hole grid and the extent follows automatically (0.5 at a
+ * hole, 0.25 between holes), so moving a break half a hole turns an at-hole
+ * cut into a between-holes knife cut and vice versa. Moves outside the strip
+ * or onto another break's slot are rejected; the input document is untouched.
+ */
+export function moveCut(
+  doc: VerocadDocument,
+  cutId: string,
+  centre: number,
+): EditResult {
+  const cut = doc.cuts.find((item) => item.id === cutId);
+  if (!cut) return { ok: false, error: 'Break not found.' };
+  if (!Number.isFinite(centre)) {
+    return { ok: false, error: 'Break position must be a number.' };
+  }
+
+  const snapped = snapCutCentre(centre);
+  if (!isCutCentreInBounds(doc.board.holesPerStrip, snapped)) {
+    return {
+      ok: false,
+      error: `Cannot move break: position ${snapped} is outside strip ${cut.strip}.`,
+    };
+  }
+  const occupied = doc.cuts.find(
+    (item) =>
+      item.id !== cut.id &&
+      item.strip === cut.strip &&
+      Math.abs(item.centre - snapped) < CENTRE_EPS,
+  );
+  if (occupied) {
+    return {
+      ok: false,
+      error: `Cannot move break: another break is already at strip ${cut.strip}, pos ${snapped}.`,
+    };
+  }
+
+  const extent = cutExtentForCentre(snapped);
+  if (Math.abs(cut.centre - snapped) < CENTRE_EPS && Math.abs(cut.extent - extent) < CENTRE_EPS) {
+    return { ok: true, doc };
+  }
+  const moved: Cut = { ...cut, centre: snapped, extent };
+  return {
+    ok: true,
+    doc: {
+      ...doc,
+      cuts: doc.cuts.map((item) => (item.id === cutId ? moved : item)),
+    },
   };
 }
 

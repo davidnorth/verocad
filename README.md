@@ -41,8 +41,11 @@ shows the Nets and Warnings panels, with status badges updating live as you edit
      to undo the last pin, **Esc** to cancel.
    - Placement tools stay active until **Esc** or choosing **Select**.
 3. **Select and edit** — in **Select (V)** click a component, wire or break. Drag a
-   component to move it in whole-hole steps; **R** rotates it 90° clockwise about pin 1;
-   **Delete/Backspace** removes it. Off-board moves/rotations are refused with a message.
+   component, or use the arrow keys to nudge it, in whole-hole steps; **R** rotates it 90°
+   clockwise about pin 1; **Delete/Backspace** removes it. A selected break can be dragged
+   along its strip or nudged with the arrow keys by one hole; **Shift+arrow** moves it half
+   a hole, turning an at-hole cut into a between-holes (knife) cut and back. Off-board
+   moves/rotations, and break moves onto another break, are refused with a message.
    The Selection panel mirrors these actions.
 4. **Components list** — select a row to rename its reference, rename pins, set a body
    colour override (or reset it), or delete the part. Renaming rewrites defined-net pin
@@ -81,8 +84,9 @@ The Nets panel stays visible on the right while you edit the layout.
 Every document edit is undoable. **⌘/Ctrl+Z** undoes, **⇧⌘/Ctrl+Z** or
 **Ctrl+Y** redoes (history holds 100 entries). Press **?** or click **Shortcuts** for the
 in-app help dialog. Other shortcuts: **V** Select, **A** Ad-hoc, **W** Wire, **B** Break,
-**R** Rotate, **X** X-ray view, **C** copper-side view, **Delete/Backspace** delete
-selection, **Esc** cancel / return to Select.
+**R** Rotate, **Arrow keys** nudge selection (**Shift+arrows** half-hole steps for breaks),
+**X** X-ray view, **C** copper-side view, **Delete/Backspace** delete selection, **Esc**
+cancel / return to Select.
 
 ### View
 
@@ -136,7 +140,6 @@ orientation and document content only (no selection, hover or warning overlays).
 
 ## Deferred features
 
-- Between-holes (knife) cuts (the model/solver already support arbitrary cut intervals).
 - Bent wires (L/Z paths).
 - Netlist import from an EDA tool.
 - Build list / cut and wire schedule.

@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyDocument } from './document';
 import {
   AT_HOLE_CUT_EXTENT,
+  BETWEEN_HOLE_CUT_EXTENT,
   addCut,
   addCuts,
   cutCoveringHole,
+  cutExtentForCentre,
   deleteCut,
   isHoleCut,
+  moveCut,
+  snapCutCentre,
   toggleCuts,
 } from './cuts';
 import type { VerocadDocument } from './types';
@@ -191,6 +195,71 @@ describe('strip-break edits', () => {
     expect(batch.ok).toBe(false);
     if (!batch.ok) expect(batch.error).toContain('outside the board');
     expect(doc.cuts).toEqual([]);
+  });
+
+  it('snaps break centres to half holes and derives the cut extent', () => {
+    expect(snapCutCentre(3.24)).toBe(3);
+    expect(snapCutCentre(3.26)).toBe(3.5);
+    expect(snapCutCentre(3.74)).toBe(3.5);
+    expect(snapCutCentre(3.76)).toBe(4);
+    expect(cutExtentForCentre(3)).toBe(AT_HOLE_CUT_EXTENT);
+    expect(cutExtentForCentre(3.5)).toBe(BETWEEN_HOLE_CUT_EXTENT);
+    expect(BETWEEN_HOLE_CUT_EXTENT).toBe(0.25);
+  });
+
+  it('moves a break by half a hole between holes and changes its extent', () => {
+    const first = addCut(baseDoc(), { strip: 2, position: 4 });
+    if (!first.ok) throw new Error('expected cut');
+    const moved = moveCut(first.doc, first.cut.id, 3.5);
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    expect(moved.doc).not.toBe(first.doc);
+    expect(moved.doc.cuts).toEqual([
+      { id: first.cut.id, strip: 2, centre: 3.5, extent: BETWEEN_HOLE_CUT_EXTENT },
+    ]);
+    expect(first.doc.cuts).toEqual([first.cut]);
+    // A between-holes break leaves both adjacent holes live.
+    expect(isHoleCut(moved.doc.cuts, { strip: 2, position: 3 })).toBe(false);
+    expect(isHoleCut(moved.doc.cuts, { strip: 2, position: 4 })).toBe(false);
+
+    // Moving another half hole lands on the next hole and restores extent 0.5.
+    const next = moveCut(moved.doc, first.cut.id, 4);
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(next.doc.cuts).toEqual([
+      { id: first.cut.id, strip: 2, centre: 4, extent: AT_HOLE_CUT_EXTENT },
+    ]);
+
+    // Fractional input is snapped to the nearest half-hole slot.
+    const snapped = moveCut(first.doc, first.cut.id, 4.3);
+    expect(snapped.ok).toBe(true);
+    if (!snapped.ok) return;
+    expect(snapped.doc.cuts[0].centre).toBe(4.5);
+  });
+
+  it('rejects break moves off the strip or onto another break slot', () => {
+    const first = addCut(baseDoc(), { strip: 1, position: 2 });
+    if (!first.ok) throw new Error('expected cut');
+    const second = addCut(first.doc, { strip: 1, position: 5 });
+    if (!second.ok) throw new Error('expected cut');
+
+    const low = moveCut(second.doc, first.cut.id, -0.5);
+    expect(low.ok).toBe(false);
+    if (!low.ok) expect(low.error).toContain('outside');
+    const high = moveCut(second.doc, first.cut.id, 9.5);
+    expect(high.ok).toBe(false);
+    if (!high.ok) expect(high.error).toContain('outside');
+
+    const collision = moveCut(second.doc, first.cut.id, 5);
+    expect(collision.ok).toBe(false);
+    if (!collision.ok) expect(collision.error).toContain('already');
+    expect(second.doc.cuts).toHaveLength(2);
+
+    const missing = moveCut(second.doc, 'nope', 3);
+    expect(missing.ok).toBe(false);
+
+    const same = moveCut(second.doc, first.cut.id, 2);
+    expect(same).toEqual({ ok: true, doc: second.doc });
   });
 
   it('deletes a cut by id and rejects unknown ids', () => {

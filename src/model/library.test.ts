@@ -193,6 +193,34 @@ describe('body derivation', () => {
       width: 0.9,
       height: 4.3,
     });
+    expect(
+      deriveBody(
+        {
+          type: 'adhoc',
+          bodyMargins: { stripLow: 1, stripHigh: 2, positionLow: 0.5, positionHigh: 1.5 },
+        },
+        pins,
+      ),
+    ).toEqual({
+      strip: 7.35,
+      position: 11.05,
+      width: 2.9,
+      height: 7.3,
+    });
+    expect(
+      deriveBody(
+        {
+          type: 'adhoc',
+          bodyMargins: { stripLow: -1, stripHigh: 0, positionLow: -0.2, positionHigh: 0 },
+        },
+        pins,
+      ),
+    ).toEqual({
+      strip: 9.35,
+      position: 11.75,
+      width: 0.7,
+      height: 3.3,
+    });
     expect(deriveBody({ type: 'adhoc' }, [])).toEqual({
       strip: 0,
       position: 0,
@@ -273,6 +301,14 @@ describe('template validation and kindFromTemplate', () => {
       { type: 'to92' },
       { type: 'terminal' },
       { type: 'adhoc' },
+      {
+        type: 'adhoc',
+        bodyMargins: { stripLow: 0, stripHigh: 2, positionLow: 0.5, positionHigh: 1 },
+      },
+      {
+        type: 'adhoc',
+        bodyMargins: { stripLow: -1, stripHigh: 0, positionLow: -0.25, positionHigh: 0.5 },
+      },
     ];
     for (const kind of valid) expect(validateKind(kind)).toBeNull();
 
@@ -285,6 +321,10 @@ describe('template validation and kindFromTemplate', () => {
       { type: 'header-2x', pinCount: 2 },
       { type: 'header-2x', pinCount: 5 },
       { type: 'header-2x', pinCount: 82 },
+      {
+        type: 'adhoc',
+        bodyMargins: { stripLow: Number.NaN, stripHigh: 0, positionLow: 0, positionHigh: 0 },
+      },
     ];
     for (const kind of invalid) expect(validateKind(kind)).not.toBeNull();
   });

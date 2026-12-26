@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyDocument } from './document';
 import { createDemoDocument } from './demo';
-import { buildAdhocComponent } from './library';
-import { moveComponent, placeAdhocComponent, rotateComponent } from './components';
+import { buildAdhocComponent, getAdhocBodyMargins } from './library';
+import {
+  moveComponent,
+  placeAdhocComponent,
+  rotateComponent,
+  setAdhocBodyMargins,
+} from './components';
 import type { VerocadDocument } from './types';
 
 function baseDoc(): VerocadDocument {
@@ -176,5 +181,175 @@ describe('placeAdhocComponent', () => {
       width: 5.9,
       height: 1.3,
     });
+  });
+});
+
+describe('setAdhocBodyMargins', () => {
+  function placed() {
+    const result = placeAdhocComponent(baseDoc(), [
+      { strip: 2, position: 4 },
+      { strip: 7, position: 4 },
+    ]);
+    if (!result.ok) throw new Error(result.error);
+    return result;
+  }
+
+  it('expands the body beyond the pin bounds and clears back to auto-fit', () => {
+    const { doc, component } = placed();
+    const expanded = setAdhocBodyMargins(doc, component.id, {
+      stripLow: 1,
+      stripHigh: 2,
+      positionLow: 0.5,
+      positionHigh: 1.5,
+    });
+    expect(expanded.ok).toBe(true);
+    if (!expanded.ok) return;
+    const updated = expanded.doc.components[0];
+    expect(updated.kind).toEqual({
+      type: 'adhoc',
+      bodyMargins: { stripLow: 1, stripHigh: 2, positionLow: 0.5, positionHigh: 1.5 },
+    });
+    expect(getAdhocBodyMargins(updated.kind)).toEqual({
+      stripLow: 1,
+      stripHigh: 2,
+      positionLow: 0.5,
+      positionHigh: 1.5,
+    });
+    expect(updated.body).toEqual({
+      strip: 0.35,
+      position: 3.05,
+      width: 2.9,
+      height: 9.3,
+    });
+
+    const cleared = setAdhocBodyMargins(expanded.doc, component.id, {
+      stripLow: 0,
+      stripHigh: 0,
+      positionLow: 0,
+      positionHigh: 0,
+    });
+    expect(cleared.ok).toBe(true);
+    if (!cleared.ok) return;
+    expect(cleared.doc.components[0].kind).toEqual({ type: 'adhoc' });
+    expect(cleared.doc.components[0].body).toEqual(component.body);
+  });
+
+  it('keeps margins through moves and rotates them with the part', () => {
+    const { doc, component } = placed();
+    const expanded = setAdhocBodyMargins(doc, component.id, {
+      stripLow: 1,
+      stripHigh: 2,
+      positionLow: 0.5,
+      positionHigh: 1.5,
+    });
+    if (!expanded.ok) throw new Error(expanded.error);
+
+    const moved = moveComponent(expanded.doc, component.id, 1, 2);
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    expect(moved.doc.components[0].kind).toEqual(expanded.doc.components[0].kind);
+    expect(moved.doc.components[0].body).toEqual({
+      strip: 1.35,
+      position: 5.05,
+      width: 2.9,
+      height: 9.3,
+    });
+
+    const rotated = rotateComponent(moved.doc, component.id);
+    expect(rotated.ok).toBe(true);
+    if (!rotated.ok) return;
+    const rotatedComponent = rotated.doc.components[0];
+    // Old position sides become new strip sides; old strip sides become the
+    // opposite new position sides.
+    expect(rotatedComponent.kind).toEqual({
+      type: 'adhoc',
+      bodyMargins: { stripLow: 0.5, stripHigh: 1.5, positionLow: 2, positionHigh: 1 },
+    });
+    expect(rotatedComponent.pins.map((pin) => pin.hole)).toEqual([
+      { strip: 3, position: 6 },
+      { strip: 3, position: 1 },
+    ]);
+    expect(rotatedComponent.body).toEqual({
+      strip: 1.85,
+      position: -1.45,
+      width: 8.9,
+      height: 3.3,
+    });
+  });
+
+  it('allows negative margins to shrink the body inside the pin bounds', () => {
+    const { doc, component } = placed();
+    const shrunk = setAdhocBodyMargins(doc, component.id, {
+      stripLow: -1,
+      stripHigh: -2,
+      positionLow: -0.2,
+      positionHigh: -0.2,
+    });
+    expect(shrunk.ok).toBe(true);
+    if (!shrunk.ok) return;
+    const updated = shrunk.doc.components[0];
+    expect(updated.kind).toEqual({
+      type: 'adhoc',
+      bodyMargins: { stripLow: -1, stripHigh: -2, positionLow: -0.2, positionHigh: -0.2 },
+    });
+    expect(updated.body).toEqual({
+      strip: 2.35,
+      position: 3.75,
+      width: 0.5,
+      height: 3.3,
+    });
+    // Both pins now extend beyond the body's strip edges.
+    expect(updated.pins[0].hole.strip).toBeLessThan(updated.body.strip);
+    expect(updated.pins[1].hole.strip).toBeGreaterThan(updated.body.strip + updated.body.height);
+  });
+
+  it('rejects non-finite, body-collapsing margins, non-ad-hoc parts and no-ops', () => {
+    const { doc, component } = placed();
+    const nan = setAdhocBodyMargins(doc, component.id, {
+      stripLow: Number.NaN,
+      stripHigh: 0,
+      positionLow: 0,
+      positionHigh: 0,
+    });
+    expect(nan.ok).toBe(false);
+    if (!nan.ok) expect(nan.error).toMatch(/finite numbers/);
+
+    const collapsed = setAdhocBodyMargins(doc, component.id, {
+      stripLow: 0,
+      stripHigh: 0,
+      positionLow: -0.45,
+      positionHigh: -0.45,
+    });
+    expect(collapsed.ok).toBe(false);
+    if (!collapsed.ok) expect(collapsed.error).toMatch(/positive body width and height/);
+
+    const zero = setAdhocBodyMargins(doc, component.id, {
+      stripLow: 0,
+      stripHigh: 0,
+      positionLow: 0,
+      positionHigh: 0,
+    });
+    expect(zero.ok).toBe(true);
+    if (zero.ok) expect(zero.doc).toBe(doc);
+
+    const library = buildAdhocComponent([{ strip: 1, position: 1 }], 'X1', 'c1');
+    const nonAdhocDoc: VerocadDocument = {
+      ...doc,
+      components: [
+        {
+          ...library,
+          kind: { type: 'terminal' },
+          pins: [{ name: '1', hole: { strip: 1, position: 1 } }],
+        },
+      ],
+    };
+    const nonAdhoc = setAdhocBodyMargins(nonAdhocDoc, 'c1', {
+      stripLow: 1,
+      stripHigh: 0,
+      positionLow: 0,
+      positionHigh: 0,
+    });
+    expect(nonAdhoc.ok).toBe(false);
+    if (!nonAdhoc.ok) expect(nonAdhoc.error).toMatch(/ad-hoc/);
   });
 });

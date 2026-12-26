@@ -65,9 +65,22 @@ export interface Pin {
 }
 
 /**
+ * Extra body area on each side of an ad-hoc part's pin bounds, in hole units
+ * on top of the default ad-hoc margins. Zero means the body auto-fits the pins
+ * as usual; negative values pull that side of the body inward, allowing pins
+ * to extend out of the body.
+ */
+export interface BodyMargins {
+  stripLow: number;
+  stripHigh: number;
+  positionLow: number;
+  positionHigh: number;
+}
+
+/**
  * The kind of a component. Library kinds carry their template parameters so
- * their footprint can be regenerated or validated; terminal and ad-hoc parts
- * carry no extra parameters.
+ * their footprint can be regenerated or validated; ad-hoc parts may carry
+ * extra body margins around their pins.
  */
 export type ComponentKind =
   | { type: 'dip'; pinCount: number }
@@ -75,7 +88,7 @@ export type ComponentKind =
   | { type: 'header-2x'; pinCount: number }
   | { type: 'to92' }
   | { type: 'terminal' }
-  | { type: 'adhoc' };
+  | { type: 'adhoc'; bodyMargins?: BodyMargins };
 
 export interface Component {
   id: string;

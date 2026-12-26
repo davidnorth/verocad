@@ -1,12 +1,21 @@
-import type { Component, ComponentKind, HoleRef, PinRef, VerocadDocument } from './types';
+import type {
+  BodyMargins,
+  Component,
+  ComponentKind,
+  HoleRef,
+  PinRef,
+  VerocadDocument,
+} from './types';
 import { createUniqueId } from './document';
 import { isHoleInBounds } from './geometry';
 import {
   autoRef,
   buildAdhocComponent,
   buildComponent,
+  deriveBody,
   describeKind,
   firstOutOfBoundsPin,
+  getAdhocBodyMargins,
   rotateComponentAboutPin1,
   translateComponent,
   validateKind,
@@ -380,4 +389,70 @@ export function setComponentColour(
     ok: true,
     doc: replaceComponent(doc, componentId, (current) => ({ ...current, colour })),
   };
+}
+
+function roundMargin(value: number): number {
+  const rounded = Number(value.toFixed(4));
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Set the extra body margins (in hole units) around an ad-hoc part's pins.
+ * Margins must be finite and leave a positive body width and height; negative
+ * values shrink the body inside the pin bounds so pins can extend out of its
+ * sides. All-zero clears the override so the body returns to its auto-fitted
+ * size.
+ */
+export function setAdhocBodyMargins(
+  doc: VerocadDocument,
+  componentId: string,
+  margins: BodyMargins,
+): EditResult {
+  const component = findComponent(doc, componentId);
+  if (!component) return { ok: false, error: 'Component not found.' };
+  if (component.kind.type !== 'adhoc') {
+    return { ok: false, error: 'Body margins can only be edited on an ad-hoc part.' };
+  }
+
+  const rawValues = [
+    margins.stripLow,
+    margins.stripHigh,
+    margins.positionLow,
+    margins.positionHigh,
+  ];
+  if (rawValues.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+    return { ok: false, error: 'Body margins must be finite numbers.' };
+  }
+  const next: BodyMargins = {
+    stripLow: roundMargin(margins.stripLow),
+    stripHigh: roundMargin(margins.stripHigh),
+    positionLow: roundMargin(margins.positionLow),
+    positionHigh: roundMargin(margins.positionHigh),
+  };
+  const current = getAdhocBodyMargins(component.kind);
+  if (
+    current.stripLow === next.stripLow &&
+    current.stripHigh === next.stripHigh &&
+    current.positionLow === next.positionLow &&
+    current.positionHigh === next.positionHigh
+  ) {
+    return { ok: true, doc };
+  }
+
+  const allZero =
+    next.stripLow === 0 &&
+    next.stripHigh === 0 &&
+    next.positionLow === 0 &&
+    next.positionHigh === 0;
+  const kind: ComponentKind = allZero ? { type: 'adhoc' } : { type: 'adhoc', bodyMargins: next };
+  const body = deriveBody(kind, component.pins);
+  if (body.width <= 0 || body.height <= 0) {
+    return { ok: false, error: 'Body margins must leave a positive body width and height.' };
+  }
+  const updated: Component = {
+    ...component,
+    kind,
+    body,
+  };
+  return { ok: true, doc: replaceComponent(doc, componentId, () => updated) };
 }

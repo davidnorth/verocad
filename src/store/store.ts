@@ -32,11 +32,19 @@ export interface HoverState {
   hole: HoleRef;
 }
 
-/** Active drag preview: a component being moved by a snapped hole offset. */
-export interface DragUiState {
-  componentId: string;
-  offset: { ds: number; dp: number };
-}
+/** Active drag preview: a component moved by a hole offset, or a break being moved. */
+export type DragUiState =
+  | {
+      kind: 'component';
+      componentId: string;
+      offset: { ds: number; dp: number };
+    }
+  | {
+      kind: 'cut';
+      cutId: string;
+      /** Snapped break centre in canonical position units. */
+      centre: number;
+    };
 
 export interface UIState {
   /** Active board tool, or 'select'. */
@@ -53,7 +61,7 @@ export interface UIState {
   hover: HoverState | null;
   /** Raw logical pointer position while drawing a wire (for preview off holes). */
   pointer: Point | null;
-  /** Active component drag preview, once the pointer passes the drag threshold. */
+  /** Active component or break drag preview, once the pointer passes the drag threshold. */
   drag: DragUiState | null;
   /**
    * Holes visited by an in-progress Break press-drag gesture, or null when no

@@ -1,4 +1,5 @@
 import type {
+  BodyMargins,
   Component,
   ComponentKind,
   HoleRef,
@@ -41,6 +42,7 @@ import {
   componentPinsInBounds,
   describeKind,
   DIP_PIN_COUNT,
+  getAdhocBodyMargins,
   HEADER_1X_PIN_COUNT,
   HEADER_2X_COLUMNS,
   kindFromTemplate,
@@ -55,11 +57,12 @@ import {
   renameComponentRef,
   renamePin,
   rotateComponent,
+  setAdhocBodyMargins,
   setComponentColour,
   type EditResult,
 } from '../model/components';
 import { deleteWire, validateWireEndpoints } from '../model/wires';
-import { deleteCut, isHoleCut, toggleCuts } from '../model/cuts';
+import { deleteCut, isHoleCut, moveCut, snapCutCentre, toggleCuts } from '../model/cuts';
 import {
   createStore,
   type AppState,
@@ -215,6 +218,8 @@ function shellMarkup(): string {
               <div><dt><kbd>W</kbd></dt><dd>Wire tool: click start and end holes in one column</dd></div>
               <div><dt><kbd>B</kbd></dt><dd>Break tool: click a hole, or drag to toggle every hole entered</dd></div>
               <div><dt><kbd>R</kbd></dt><dd>Rotate the selected component 90° about pin 1</dd></div>
+              <div><dt>Arrow keys</dt><dd>Nudge the selected component or break by one hole</dd></div>
+              <div><dt><kbd>Shift</kbd>+arrows</dt><dd>Nudge the selected break by half a hole, placing it between holes</dd></div>
               <div><dt><kbd>Delete</kbd> / <kbd>Backspace</kbd></dt><dd>Delete the selected component, wire or break</dd></div>
             </dl>
           </section>
@@ -284,6 +289,17 @@ interface DragGesture {
   startClientY: number;
   active: boolean;
   offset: { ds: number; dp: number };
+}
+
+interface CutDragGesture {
+  pointerId: number;
+  cutId: string;
+  startLogical: Point;
+  startClientX: number;
+  startClientY: number;
+  active: boolean;
+  startCentre: number;
+  centre: number;
 }
 
 interface BreakGesture {
@@ -431,7 +447,7 @@ export function createApp(
       <section class="panel">
         <h2 class="panel-title">Layout tools</h2>
         <div class="tool-grid">
-          ${toolButton(ui, 'select', 'Select (V)', 'Select components, wires and breaks; drag to move (V, Esc)', 'v')}
+          ${toolButton(ui, 'select', 'Select (V)', 'Select components, wires and breaks; drag or use arrow keys to move (V, Esc)', 'v')}
         </div>
         <div class="tool-row">
           ${countInput('dip', DIP_PIN_COUNT, 'DIP pin count')}
@@ -458,7 +474,7 @@ export function createApp(
         </div>
         ${toolDraftMarkup(ui)}
         <p class="panel-hint">Pick a tool, then click holes on the board. The tool stays active until Esc or Select.</p>
-        <p class="panel-hint">Shortcuts: V Select · A Ad-hoc · W Wire · B Break · R Rotate · Delete · Esc Select.</p>
+        <p class="panel-hint">Shortcuts: V Select · A Ad-hoc · W Wire · B Break · R Rotate · Arrows Nudge · Shift+Arrows Half-hole nudge for breaks · Delete · Esc Select.</p>
       </section>
     `;
   }
@@ -492,7 +508,7 @@ export function createApp(
       const painted = ui.breakDrag ? ui.breakDrag.length : null;
       const status =
         painted === null
-          ? 'Click a hole to toggle its break (cut an uncut hole or remove an existing break), or press and drag across holes to toggle every hole you pass.'
+          ? 'Click a hole to toggle its break (cut an uncut hole or remove an existing break), or press and drag across holes to toggle every hole you pass. Select a break to drag or nudge it along its strip; Shift+arrow moves half a hole between holes.'
           : `${painted} hole${painted === 1 ? '' : 's'} toggled — release to commit the changes as one edit.`;
       return `
         <div class="tool-draft" data-break-draft="${painted === null ? 'idle' : 'dragging'}">
@@ -526,18 +542,22 @@ export function createApp(
     if (selection?.kind === 'cut') {
       const cut = doc.cuts.find((item) => item.id === selection.id);
       if (cut) {
+        const atHole = Math.abs(cut.centre - Math.round(cut.centre)) < 1e-9;
+        const location = atHole
+          ? `strip ${cut.strip}, pos ${cut.centre}`
+          : `strip ${cut.strip}, between pos ${Math.floor(cut.centre)}–${Math.ceil(cut.centre)}`;
         return `
           <section class="panel">
             <h2 class="panel-title">Selection</h2>
             <div class="selection-summary">
               <span class="colour-swatch" style="background:${escapeHtml(PALETTE.break)}" aria-hidden="true"></span>
               <strong>Break</strong>
-              <span class="component-kind">strip ${cut.strip}, pos ${cut.centre}</span>
+              <span class="component-kind">${location}</span>
             </div>
             <div class="selection-actions">
               <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete break (Delete)">Delete</button>
             </div>
-            <p class="panel-hint">A break cuts the copper strip across its hole. Delete removes it; Esc returns to Select.</p>
+            <p class="panel-hint">Drag a break along its strip, or use arrow keys to nudge it by one hole; Shift+arrow moves it half a hole (cutting between holes). Delete removes it; Esc returns to Select.</p>
           </section>
         `;
       }
@@ -551,7 +571,7 @@ export function createApp(
         <section class="panel">
           <h2 class="panel-title">Selection</h2>
           <p class="panel-copy">Click a component, wire or break on the board or in the list to select it.</p>
-          <p class="panel-hint">Drag a component to move it in whole-hole steps; R rotates, Delete deletes. Esc cancels or returns to Select.</p>
+          <p class="panel-hint">Drag a component to move it in whole-hole steps, or nudge the selection with the arrow keys; R rotates, Delete deletes. Esc cancels or returns to Select.</p>
         </section>
       `;
     }
@@ -568,12 +588,12 @@ export function createApp(
           <button type="button" class="btn btn-small" data-action="rotate" title="Rotate 90° clockwise about pin 1 (R)">Rotate (R)</button>
           <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete component and remove its pins from nets (Delete)">Delete</button>
         </div>
-        <p class="panel-hint">Drag on the board to move in whole-hole steps. R rotates about pin 1; Esc cancels a drag or returns to Select.</p>
+        <p class="panel-hint">Drag on the board or use the arrow keys to move in whole-hole steps. R rotates about pin 1; Esc cancels a drag or returns to Select.</p>
       </section>
     `;
   }
 
-  function componentEditorMarkup(component: Component): string {
+  function componentEditorMarkup(component: Component, orientation: Orientation): string {
     const pins = component.pins
       .map(
         (pin, index) => `
@@ -584,6 +604,38 @@ export function createApp(
       )
       .join('');
     const colour = component.colour ?? PALETTE.body;
+
+    let bodyMarginSection = '';
+    if (component.kind.type === 'adhoc') {
+      const margins = getAdhocBodyMargins(component.kind);
+      const vertical = orientation === 'vertical';
+      // Map screen sides to canonical margins so the labels match what the
+      // user sees. In vertical view strip runs right-to-left.
+      const fields: { key: keyof BodyMargins; label: string; side: string }[] = [
+        { key: vertical ? 'positionLow' : 'stripLow', label: '↑ Top', side: 'top' },
+        { key: vertical ? 'positionHigh' : 'stripHigh', label: '↓ Bottom', side: 'bottom' },
+        { key: vertical ? 'stripHigh' : 'positionLow', label: '← Left', side: 'left' },
+        { key: vertical ? 'stripLow' : 'positionHigh', label: '→ Right', side: 'right' },
+      ];
+      const hasExtra = Object.values(margins).some((value) => value !== 0);
+      bodyMarginSection = `
+        <div class="field">
+          <span class="field-label" title="Extra body around the pins, in hole units; negative values shrink the body inside the pins">Extra body (holes)</span>
+          <div class="body-margin-grid">
+            ${fields
+              .map(
+                (field) => `
+              <label class="body-margin-field">
+                <span class="body-margin-label">${field.label}</span>
+                <input class="input body-margin-input" type="number" inputmode="decimal" step="0.5" data-field="body-margin" data-margin-key="${field.key}" value="${escapeHtml(String(margins[field.key]))}" aria-label="Extra ${field.side} body margin in holes">
+              </label>`,
+              )
+              .join('')}
+          </div>
+          <button type="button" class="btn btn-small body-margin-reset" data-action="reset-body-margins" title="Return the body to the auto-fitted size around the pins"${hasExtra ? '' : ' disabled'}>Reset to auto-fit</button>
+        </div>`;
+    }
+
     return `
       <form class="component-editor" data-component-editor="${escapeHtml(component.id)}" novalidate>
         <label class="field">
@@ -594,6 +646,7 @@ export function createApp(
           <span class="field-label">Pin names</span>
           <div class="pin-grid">${pins}</div>
         </div>
+        ${bodyMarginSection}
         <div class="colour-row">
           <label class="field colour-field">
             <span class="field-label">Body colour</span>
@@ -623,7 +676,7 @@ export function createApp(
               <span class="component-kind">${escapeHtml(describeKind(component.kind))}</span>
               <span class="component-pincount">${pinLabel}</span>
             </button>
-            ${selected ? componentEditorMarkup(component) : ''}
+            ${selected ? componentEditorMarkup(component, doc.board.orientation) : ''}
           </li>
         `;
       })
@@ -847,9 +900,15 @@ export function createApp(
     const { doc, ui } = state;
     if (ui.tool === 'assign') return null;
     if (ui.drag) {
-      const component = doc.components.find((item) => item.id === ui.drag!.componentId);
+      if (ui.drag.kind !== 'component') return null;
+      const dragState = ui.drag;
+      const component = doc.components.find((item) => item.id === dragState.componentId);
       if (!component) return null;
-      const preview = translateComponent(component, ui.drag.offset.ds, ui.drag.offset.dp);
+      const preview = translateComponent(
+        component,
+        dragState.offset.ds,
+        dragState.offset.dp,
+      );
       return { component: preview, valid: componentPinsInBounds(doc.board, preview) };
     }
     if (ui.tool === 'adhoc') {
@@ -972,6 +1031,15 @@ export function createApp(
     };
   }
 
+  /** Board document including any live cut-drag preview (committed on release). */
+  function previewBoardDoc(doc: VerocadDocument, ui: UIState): VerocadDocument {
+    if (ui.drag?.kind === 'cut') {
+      const moved = moveCut(doc, ui.drag.cutId, ui.drag.centre);
+      if (moved.ok) return moved.doc;
+    }
+    return doc;
+  }
+
   function overlaySignature(ui: UIState): string {
     return JSON.stringify({
       selection: ui.selection,
@@ -991,6 +1059,7 @@ export function createApp(
 
   // Render bookkeeping so pan/zoom do not rebuild the SVG content or sidebar.
   let renderedDoc: VerocadDocument | null = null;
+  let renderedBoardDoc: VerocadDocument | null = null;
   let renderedBodiesTransparent: boolean | null = null;
   let renderedCopperSide: boolean | null = null;
   let renderedOverlayKey: string | null = null;
@@ -1044,22 +1113,26 @@ export function createApp(
     const check = checkResultFor(doc);
     const overlays = buildOverlays(state, check);
     const overlayKey = overlaySignature(ui);
-    if (docChanged || viewChanged) {
+    const boardDoc = previewBoardDoc(doc, ui);
+    const boardChanged = renderedBoardDoc !== boardDoc;
+    if (boardChanged || viewChanged) {
+      renderedBoardDoc = boardDoc;
       renderedOverlayKey = overlayKey;
-      // Base layers are rebuilt only when the document or view mode changes;
-      // hover and drag previews update the trailing live overlays group on their own.
+      // Base layers are rebuilt only when the document, a break-drag preview
+      // or the view mode changes; hover and drag previews update the trailing
+      // live overlays group on their own.
       const viewOptions = {
         transparentBodies: ui.bodiesTransparent,
         copperSide: ui.copperSide,
       };
       svg.innerHTML =
-        `<g data-live-base="true">${renderBoardContent(doc, undefined, viewOptions)}</g>` +
-        `<g data-live-overlays="true" pointer-events="none">${renderOverlayLayer(doc, overlays, viewOptions)}</g>`;
+        `<g data-live-base="true">${renderBoardContent(boardDoc, undefined, viewOptions)}</g>` +
+        `<g data-live-overlays="true" pointer-events="none">${renderOverlayLayer(boardDoc, overlays, viewOptions)}</g>`;
     } else if (renderedOverlayKey !== overlayKey) {
       renderedOverlayKey = overlayKey;
       const liveOverlays = svg.querySelector<SVGGElement>('[data-live-overlays]');
       if (liveOverlays) {
-        liveOverlays.innerHTML = renderOverlayLayer(doc, overlays, {
+        liveOverlays.innerHTML = renderOverlayLayer(boardDoc, overlays, {
           copperSide: ui.copperSide,
         });
       }
@@ -1211,6 +1284,51 @@ export function createApp(
     store.updateUI({ message: null });
   }
 
+  /**
+   * Nudge the selected object one whole hole in the arrow's screen direction.
+   * Breaks additionally accept half-hole steps (Shift+arrow), switching
+   * between at-hole and between-holes cuts; they only move along their strip.
+   */
+  function nudgeSelected(
+    direction: 'left' | 'right' | 'up' | 'down',
+    half: boolean,
+  ): void {
+    const { doc, ui } = store.getState();
+    if (ui.tool === 'assign' || !ui.selection) return;
+    const dx = direction === 'left' ? -1 : direction === 'right' ? 1 : 0;
+    const dy = direction === 'up' ? -1 : direction === 'down' ? 1 : 0;
+    const delta = logicalDeltaToCanonicalDelta(
+      boardForView(doc.board, ui.copperSide),
+      dx,
+      dy,
+    );
+
+    if (ui.selection.kind === 'component') {
+      const result = moveComponent(doc, ui.selection.id, delta.ds, delta.dp);
+      if (!result.ok) {
+        store.updateUI({ message: result.error });
+        return;
+      }
+      if (result.doc !== doc) store.setDocument(result.doc);
+      store.updateUI({ message: null });
+      return;
+    }
+
+    if (ui.selection.kind === 'cut') {
+      if (delta.dp === 0) return;
+      const cut = doc.cuts.find((item) => item.id === ui.selection!.id);
+      if (!cut) return;
+      const step = half ? 0.5 : 1;
+      const result = moveCut(doc, cut.id, cut.centre + delta.dp * step);
+      if (!result.ok) {
+        store.updateUI({ message: result.error });
+        return;
+      }
+      if (result.doc !== doc) store.setDocument(result.doc);
+      store.updateUI({ message: null });
+    }
+  }
+
   function deleteSelected(): void {
     const { doc, ui } = store.getState();
     if (ui.tool === 'assign' || !ui.selection) return;
@@ -1316,11 +1434,64 @@ export function createApp(
     store.updateUI({ message: null });
   }
 
+  const BODY_MARGIN_KEYS: readonly (keyof BodyMargins)[] = [
+    'stripLow',
+    'stripHigh',
+    'positionLow',
+    'positionHigh',
+  ];
+
+  function isBodyMarginKey(value: string | undefined): value is keyof BodyMargins {
+    return value !== undefined && (BODY_MARGIN_KEYS as readonly string[]).includes(value);
+  }
+
+  function applyBodyMargin(
+    componentId: string,
+    key: keyof BodyMargins,
+    input: HTMLInputElement,
+  ): void {
+    const { doc } = store.getState();
+    const component = doc.components.find((item) => item.id === componentId);
+    if (!component || component.kind.type !== 'adhoc') return;
+    const current = getAdhocBodyMargins(component.kind);
+    const raw = input.value.trim();
+    const value = raw === '' ? Number.NaN : Number(raw);
+    const next: BodyMargins = { ...current, [key]: value };
+    const result = setAdhocBodyMargins(doc, componentId, next);
+    if (!result.ok) {
+      input.value = String(current[key]);
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) {
+      store.setDocument(result.doc);
+    } else {
+      input.value = String(current[key]);
+    }
+    store.updateUI({ message: null });
+  }
+
+  function resetBodyMargins(componentId: string): void {
+    const { doc } = store.getState();
+    const result = setAdhocBodyMargins(doc, componentId, {
+      stripLow: 0,
+      stripHigh: 0,
+      positionLow: 0,
+      positionHigh: 0,
+    });
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) store.setDocument(result.doc);
+    store.updateUI({ message: null });
+  }
+
   function activateTool(tool: Tool): void {
     lastAdhocClick = null;
     cancelBreakGesture();
     if (tool === 'select' || tool === 'assign') {
-      cancelDragGesture(false);
+      cancelActiveDrags(false);
       store.updateUI({
         tool,
         toolKind: null,
@@ -1335,7 +1506,7 @@ export function createApp(
       return;
     }
     if (tool === 'adhoc' || tool === 'wire' || tool === 'break') {
-      cancelDragGesture(false);
+      cancelActiveDrags(false);
       store.updateUI({
         tool,
         toolKind: null,
@@ -1354,7 +1525,7 @@ export function createApp(
       store.updateUI({ message: result.error });
       return;
     }
-    cancelDragGesture(false);
+    cancelActiveDrags(false);
     store.updateUI({
       tool,
       toolKind: result.kind,
@@ -1372,7 +1543,7 @@ export function createApp(
   function activateNetAssignment(netId: string): void {
     lastAdhocClick = null;
     cancelBreakGesture();
-    cancelDragGesture(false);
+    cancelActiveDrags(false);
     store.updateUI({
       activeNetId: netId,
       tool: 'assign',
@@ -1389,7 +1560,7 @@ export function createApp(
 
   function applyHistory(kind: 'undo' | 'redo'): void {
     cancelBreakGesture();
-    if (drag) cancelDragGesture(false);
+    cancelActiveDrags(false);
     const changed = kind === 'undo' ? store.undo() : store.redo();
     if (!changed) return;
     const { doc, ui } = store.getState();
@@ -1433,7 +1604,7 @@ export function createApp(
     message: string | null,
   ): void {
     cancelBreakGesture();
-    if (drag) cancelDragGesture(false);
+    cancelActiveDrags(false);
     cancelPanGesture();
     lastAdhocClick = null;
     store.resetDocument(doc);
@@ -1500,6 +1671,11 @@ export function createApp(
       const selectedId = selection?.kind === 'component' ? selection.id : null;
       const componentId = item?.dataset.componentItem ?? selectedId;
       if (componentId) applyColour(componentId, undefined);
+      return;
+    }
+    if (action === 'reset-body-margins') {
+      const item = actionButton.closest<HTMLElement>('[data-component-item]');
+      if (item?.dataset.componentItem) resetBodyMargins(item.dataset.componentItem);
     }
   });
 
@@ -1552,6 +1728,14 @@ export function createApp(
     if (field === 'colour') {
       const item = target.closest<HTMLElement>('[data-component-item]');
       if (item?.dataset.componentItem) applyColour(item.dataset.componentItem, target.value);
+      return;
+    }
+    if (field === 'body-margin') {
+      const item = target.closest<HTMLElement>('[data-component-item]');
+      const key = target.dataset.marginKey;
+      if (item?.dataset.componentItem && isBodyMarginKey(key)) {
+        applyBodyMargin(item.dataset.componentItem, key, target);
+      }
     }
   });
 
@@ -1737,7 +1921,7 @@ export function createApp(
     const { doc } = store.getState();
     const next: Orientation = doc.board.orientation === 'horizontal' ? 'vertical' : 'horizontal';
     cancelBreakGesture();
-    if (drag) cancelDragGesture(false);
+    cancelActiveDrags(false);
     cancelPanGesture();
     store.setDocument(withOrientation(doc, next));
     fitToCanvas({
@@ -1758,7 +1942,7 @@ export function createApp(
   // Copper-side view toggle: flip the board over and show only copper breaks.
   function toggleCopperSide(): void {
     cancelBreakGesture();
-    if (drag) cancelDragGesture(false);
+    cancelActiveDrags(false);
     cancelPanGesture();
     lastAdhocClick = null;
     const { ui } = store.getState();
@@ -1981,7 +2165,7 @@ export function createApp(
       return;
     }
     cancelBreakGesture();
-    if (drag) cancelDragGesture(false);
+    cancelActiveDrags(false);
     store.setDocument(result.doc);
     fitToCanvas({
       message: null,
@@ -2016,6 +2200,7 @@ export function createApp(
 
   let pan: PanGesture | null = null;
   let drag: DragGesture | null = null;
+  let cutDrag: CutDragGesture | null = null;
   let breakGesture: BreakGesture | null = null;
   /** Last ad-hoc click, for detecting a double-click finish without duplicating a pin. */
   let lastAdhocClick: { time: number; x: number; y: number } | null = null;
@@ -2054,6 +2239,24 @@ export function createApp(
     }
     store.updateUI(clearMessage ? { drag: null, message: null } : { drag: null });
     return true;
+  }
+
+  /** Cancel an in-progress break position drag without committing the move. */
+  function cancelCutDragGesture(clearMessage = false): boolean {
+    if (!cutDrag) return false;
+    const gesture = cutDrag;
+    cutDrag = null;
+    if (svg.hasPointerCapture(gesture.pointerId)) {
+      svg.releasePointerCapture(gesture.pointerId);
+    }
+    store.updateUI(clearMessage ? { drag: null, message: null } : { drag: null });
+    return true;
+  }
+
+  function cancelActiveDrags(clearMessage = false): boolean {
+    const componentCancelled = cancelDragGesture(clearMessage);
+    const cutCancelled = cancelCutDragGesture(clearMessage);
+    return componentCancelled || cutCancelled;
   }
 
   /** Cancel the in-progress break drag without committing its painted cuts. */
@@ -2122,6 +2325,28 @@ export function createApp(
       gesture.offset.dp,
     );
     // Clear the preview before committing so the ghost is never offset twice.
+    store.updateUI({ drag: null, message: result.ok ? null : result.error });
+    if (result.ok && result.doc !== doc) store.setDocument(result.doc);
+  }
+
+  function finishCutDrag(event: PointerEvent, cancelled: boolean): void {
+    if (!cutDrag || event.pointerId !== cutDrag.pointerId) return;
+    const gesture = cutDrag;
+    cutDrag = null;
+    if (svg.hasPointerCapture(gesture.pointerId)) {
+      svg.releasePointerCapture(gesture.pointerId);
+    }
+    if (!gesture.active || cancelled) {
+      if (store.getState().ui.drag?.kind === 'cut') store.updateUI({ drag: null });
+      return;
+    }
+    if (gesture.centre === gesture.startCentre) {
+      store.updateUI({ drag: null, message: null });
+      return;
+    }
+    const { doc } = store.getState();
+    const result = moveCut(doc, gesture.cutId, gesture.centre);
+    // Clear the preview before committing so the break is never moved twice.
     store.updateUI({ drag: null, message: result.ok ? null : result.error });
     if (result.ok && result.doc !== doc) store.setDocument(result.doc);
   }
@@ -2250,7 +2475,7 @@ export function createApp(
         const hole = holeAtPoint(viewBoard, logical);
         if (hole) {
           event.preventDefault();
-          cancelDragGesture(false);
+          cancelActiveDrags(false);
           if (breakGesture) cancelBreakGesture();
           const painted = beginBreakPaint({ board: viewBoard }, logical);
           breakGesture = {
@@ -2341,10 +2566,22 @@ export function createApp(
         const cut = cutId ? doc.cuts.find((item) => item.id === cutId) : undefined;
         if (cut) {
           event.preventDefault();
+          cancelActiveDrags(false);
           store.updateUI({
             selection: { kind: 'cut', id: cut.id },
             message: null,
           });
+          cutDrag = {
+            pointerId: event.pointerId,
+            cutId: cut.id,
+            startLogical: logical,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            active: false,
+            startCentre: cut.centre,
+            centre: cut.centre,
+          };
+          svg.setPointerCapture(event.pointerId);
           return;
         }
       }
@@ -2389,7 +2626,42 @@ export function createApp(
       gesture.offset = { ds, dp };
       if (changed || ui.drag === null) {
         store.updateUI({
-          drag: { componentId: gesture.componentId, offset: { ds, dp } },
+          drag: { kind: 'component', componentId: gesture.componentId, offset: { ds, dp } },
+          hover: null,
+        });
+      }
+      return;
+    }
+
+    if (cutDrag && event.pointerId === cutDrag.pointerId) {
+      const gesture = cutDrag;
+      const { doc, ui } = store.getState();
+      const cut = doc.cuts.find((item) => item.id === gesture.cutId);
+      if (!cut) {
+        cancelCutDragGesture(false);
+        return;
+      }
+      if (!gesture.active) {
+        const dxPx = event.clientX - gesture.startClientX;
+        const dyPx = event.clientY - gesture.startClientY;
+        if (Math.hypot(dxPx, dyPx) < 4) return;
+        gesture.active = true;
+      }
+      const logical = eventToLogical(event);
+      const delta = logicalDeltaToCanonicalDelta(
+        boardForView(doc.board, ui.copperSide),
+        logical.x - gesture.startLogical.x,
+        logical.y - gesture.startLogical.y,
+      );
+      const maxCentre = doc.board.holesPerStrip - 1;
+      const snapped = Math.min(
+        maxCentre,
+        Math.max(0, snapCutCentre(gesture.startCentre + delta.dp)),
+      );
+      if (snapped !== gesture.centre) {
+        gesture.centre = snapped;
+        store.updateUI({
+          drag: { kind: 'cut', cutId: gesture.cutId, centre: snapped },
           hover: null,
         });
       }
@@ -2443,6 +2715,10 @@ export function createApp(
       finishDrag(event, false);
       return;
     }
+    if (cutDrag && event.pointerId === cutDrag.pointerId) {
+      finishCutDrag(event, false);
+      return;
+    }
     if (breakGesture && event.pointerId === breakGesture.pointerId) {
       finishBreakGesture(false);
       return;
@@ -2457,6 +2733,10 @@ export function createApp(
       finishDrag(event, true);
       return;
     }
+    if (cutDrag && event.pointerId === cutDrag.pointerId) {
+      finishCutDrag(event, true);
+      return;
+    }
     if (breakGesture && event.pointerId === breakGesture.pointerId) {
       finishBreakGesture(true);
       return;
@@ -2467,7 +2747,7 @@ export function createApp(
   });
 
   svg.addEventListener('pointerleave', () => {
-    if (drag || breakGesture || pan) return;
+    if (drag || cutDrag || breakGesture || pan) return;
     const { ui } = store.getState();
     const patch: Partial<UIState> = {};
     if (ui.hover !== null) patch.hover = null;
@@ -2480,7 +2760,7 @@ export function createApp(
 
   function handleEscape(): void {
     cancelBreakGesture();
-    if (drag) cancelDragGesture(true);
+    cancelActiveDrags(true);
     lastAdhocClick = null;
     store.updateUI({
       tool: 'select',
@@ -2552,6 +2832,10 @@ export function createApp(
         return;
       case 'rotate':
         rotateSelected();
+        return;
+      case 'nudge':
+        event.preventDefault();
+        nudgeSelected(command.direction, command.half);
         return;
       case 'delete':
         event.preventDefault();

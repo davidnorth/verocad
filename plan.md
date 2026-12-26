@@ -26,7 +26,7 @@ Single static web app, no backend.
 | Building nets | Click pins on the board to add them to the selected net. Hover cross-highlights between Net list and board. |
 | Footprints | Hybrid: small parameterised library + single-pin terminals + ad-hoc multi-pin parts (pins clicked on holes, body auto-fitted). Reference auto-assigned, editable. |
 | Wires | Straight jumpers only in v1, perpendicular to strips. Connect only at their two endpoint holes. |
-| Breaks | v1: cut centred **at a hole** (spot-face cutter), isolating that hole and splitting the strip; visible gap in the copper. Model is positional so future cut types (e.g. between holes) need no solver change. Multiple per strip. Drag-a-column cutter kept. |
+| Breaks | Cuts are centred at a hole (isolating it) or half a hole between holes (knife cut, splitting only that span). Visible cut gap in the copper. Selected breaks are dragged or arrow-nudged along their strip in whole-hole steps, with Shift+arrow moving by half a hole; a half step switches between at-hole and between-holes cuts. Multiple per strip. Drag-a-column cutter kept. |
 | Orientation | Toggling horizontal ↔ vertical rotates the whole design 90°. |
 | Views | Component-side, plus screen-only X-ray and mirrored copper-side (copper + breaks only) view modes. |
 | Saving | JSON save/load + browser autosave. PNG export at true scale. |
@@ -52,8 +52,8 @@ All coordinates are logical board coordinates; rendering maps them to the screen
 
 ### Board contents
 - **Cuts**: per strip, a position along the strip in hole units plus an extent.
-  - v1 at-hole cut: centre `k` (integer), extent ±0.5.
-  - Future between-holes cut: centre `k + 0.5`, extent ±0.25.
+  - At-hole cut: centre `k` (integer), extent ±0.5.
+  - Between-holes cut: centre `k + 0.5`, extent ±0.25.
   - The solver derives everything from position/extent (see Connectivity).
 - **Wires**: two endpoint holes, perpendicular to the strip direction. Connect only
   their endpoints; crossing intermediate strips does not connect.
@@ -167,8 +167,8 @@ and warnings so status stays visible while editing the layout.
 ### v1
 - Board dimensions, orientation toggle (rotates design), zoom to fit, pan/zoom.
 - Layout sidebar: library (DIP-N, 1×N/2×N headers, TO-92), terminal, ad-hoc pins,
-  straight wires, at-hole breaks + drag-a-column, move/rotate/delete, rename/colour,
-  undo/redo.
+  straight wires, breaks (at-hole and between-holes via half-hole dragging/nudging) +
+  drag-a-column, move/rotate/delete, rename/colour, undo/redo.
 - Nets right sidebar: net list always visible with live status, assign-pins tool,
   cross-highlight, fulfilled/open/shorted, warnings, red highlight of offending copper.
 - Continuity probe on hover.
@@ -176,7 +176,6 @@ and warnings so status stays visible while editing the layout.
 - Solver unit tests.
 
 ### Deferred
-- Between-holes (knife) cuts.
 - Bent wires (L/Z paths).
 - Netlist import from an EDA tool.
 - Build list / cut and wire schedule.

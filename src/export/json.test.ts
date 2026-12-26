@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDemoDocument } from '../model/demo';
 import { createEmptyDocument } from '../model/document';
+import { placeAdhocComponent, setAdhocBodyMargins } from '../model/components';
 import type { VerocadDocument } from '../model/types';
 import {
   DOCUMENT_VERSION,
@@ -114,6 +115,32 @@ describe('serializeDocument', () => {
     const result = parseDocument(serializeDocument(edge));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.doc).toEqual(edge);
+  });
+
+  it('round-trips positive and negative ad-hoc body margins', () => {
+    const placed = placeAdhocComponent(
+      createEmptyDocument({ strips: 6, holesPerStrip: 10 }),
+      [
+        { strip: 1, position: 2 },
+        { strip: 4, position: 6 },
+      ],
+    );
+    expect(placed.ok).toBe(true);
+    if (!placed.ok) return;
+    const expanded = setAdhocBodyMargins(placed.doc, placed.component.id, {
+      stripLow: -1.25,
+      stripHigh: 2,
+      positionLow: 0.5,
+      positionHigh: -0.25,
+    });
+    expect(expanded.ok).toBe(true);
+    if (!expanded.ok) return;
+    const result = parseDocument(serializeDocument(expanded.doc));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.doc).toEqual(expanded.doc);
+      expect(serializeDocument(result.doc)).toBe(serializeDocument(expanded.doc));
+    }
   });
 });
 
@@ -241,6 +268,25 @@ describe('parseDocument validation', () => {
     const emptyAdhoc = demoRaw();
     emptyAdhoc.components[6].pins = [];
     expectError(parseRaw(emptyAdhoc), /ad-hoc part needs at least 1 pin/);
+
+    const nonFiniteMargin = demoRaw();
+    nonFiniteMargin.components[6].kind.bodyMargins = {
+      stripLow: '0.5',
+      stripHigh: 1,
+      positionLow: 0,
+      positionHigh: 2,
+    };
+    expectError(
+      parseRaw(nonFiniteMargin),
+      /components\[6\]\.kind\.bodyMargins\.stripLow: must be a finite number/,
+    );
+
+    const malformedMargins = demoRaw();
+    malformedMargins.components[6].kind.bodyMargins = 3;
+    expectError(
+      parseRaw(malformedMargins),
+      /components\[6\]\.kind\.bodyMargins: must be an object/,
+    );
 
     const emptyPinName = demoRaw();
     emptyPinName.components[0].pins[0].name = '';

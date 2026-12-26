@@ -858,6 +858,36 @@ input {
   border-radius: 6px;
 }
 
+.body-margin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.body-margin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.body-margin-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #7b8794;
+}
+
+.body-margin-input {
+  padding: 0.26rem 0.32rem;
+  font-size: 0.78rem;
+  border-radius: 6px;
+}
+
+.body-margin-reset {
+  align-self: flex-start;
+  margin-top: 0.4rem;
+}
+
 .colour-row {
   display: flex;
   align-items: end;
