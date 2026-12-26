@@ -183,6 +183,10 @@ describe('SVG board renderer', () => {
     expect(xray).toContain(`fill="${PALETTE.body}" fill-opacity="0.18"`);
     expect(xray).toContain(`fill="#123456" fill-opacity="0.18"`);
     expect(xray).toContain('stroke-opacity="0.75"');
+    // The translucent fill is click-through so underlying breaks and wires can
+    // be picked; only the outline still selects the body.
+    expect(xray).toContain('pointer-events="stroke"');
+    expect(solid).not.toContain('pointer-events="stroke"');
     // Labels and pin-1 markers switch to dark ink on the light see-through body.
     expect(xray).toContain(`fill="${PALETTE.bodyStroke}"`);
     expect(xray).not.toContain(`fill="${PALETTE.bodyDetail}"`);

@@ -562,7 +562,7 @@ export function renderBoardContent(
       const rect = bodyLogicalRect(board, component.body);
       const fill = component.colour ?? PALETTE.body;
       const bodyAppearance = transparentBodies
-        ? `fill="${escapeXml(fill)}" fill-opacity="${BODY_XRAY_FILL_OPACITY}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09" stroke-opacity="${BODY_XRAY_STROKE_OPACITY}"`
+        ? `fill="${escapeXml(fill)}" fill-opacity="${BODY_XRAY_FILL_OPACITY}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09" stroke-opacity="${BODY_XRAY_STROKE_OPACITY}" pointer-events="stroke"`
         : `fill="${escapeXml(fill)}" stroke="${PALETTE.bodyStroke}" stroke-width="0.09"`;
       let markup =
         `<g data-component-id="${escapeXml(component.id)}" data-ref="${escapeXml(component.ref)}">` +
