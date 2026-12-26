@@ -1,6 +1,6 @@
 import type { Board, VerocadDocument } from '../model/types';
 import { boardExtent } from '../model/geometry';
-import { renderBoardSvg } from '../render/svg';
+import { renderBoardSvg, type BoardViewOptions } from '../render/svg';
 import type { ViewBox } from '../render/viewport';
 
 /**
@@ -101,15 +101,22 @@ export function validateExportDpi(raw: string | number): DpiValidation {
 
 /**
  * Self-contained export SVG: document content only, opaque white background,
- * current orientation, inline palette colours, no overlays.
+ * current orientation, inline palette colours, no overlays. View options carry
+ * the screen's X-ray and copper-side modes into the export.
  */
-export function buildExportSvg(doc: VerocadDocument, dpi: number): string {
+export function buildExportSvg(
+  doc: VerocadDocument,
+  dpi: number,
+  view: BoardViewOptions = {},
+): string {
   const dims = exportDimensions(doc.board, dpi);
   return renderBoardSvg(doc, {
     viewBox: dims.viewBox,
     width: dims.width,
     height: dims.height,
     background: EXPORT_BACKGROUND,
+    transparentBodies: view.transparentBodies === true,
+    copperSide: view.copperSide === true,
   });
 }
 
@@ -164,11 +171,12 @@ export async function rasterizeSvgToPng(
 export async function renderPng(
   doc: VerocadDocument,
   dpi: number,
+  view: BoardViewOptions = {},
 ): Promise<{ blob: Blob; dimensions: ExportDimensions }> {
   const validation = validateExportDpi(dpi);
   if (!validation.ok) throw new Error(validation.error);
   const dimensions = exportDimensions(doc.board, validation.dpi);
-  const svg = buildExportSvg(doc, validation.dpi);
+  const svg = buildExportSvg(doc, validation.dpi, view);
   const blob = await rasterizeSvgToPng(svg, dimensions.width, dimensions.height);
   return { blob, dimensions };
 }

@@ -64,8 +64,14 @@ export interface WirePreviewState {
 export interface OverlayState {
   /** Hole keys ("strip,position") to highlight, e.g. continuity probe. */
   highlightHoles?: ReadonlySet<string>;
-  /** Pin refs to highlight. */
+  /** Pin refs to highlight as part of a probed net. */
   highlightPins?: ReadonlySet<string>;
+  /**
+   * Pin ref currently hovered (in the editor or the net list). Drawn with a
+   * strong halo and saturated ring so it stands out from the other pins in
+   * the probed net.
+   */
+  focusPin?: string | null;
   /** Wire ids to highlight. */
   highlightWires?: ReadonlySet<string>;
   /** Hole keys belonging to shorted physical nets. */
@@ -283,7 +289,23 @@ function renderOverlays(
         if (!overlays.highlightPins.has(ref)) continue;
         const c = holeCenter(board, pin.hole);
         parts.push(
-          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.43" fill="${PALETTE.highlight}" fill-opacity="0.22" stroke="${PALETTE.highlight}" stroke-width="0.1" data-highlight-pin="${escapeXml(ref)}"/>`,
+          `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.43" fill="${PALETTE.highlight}" fill-opacity="0.16" stroke="${PALETTE.highlight}" stroke-width="0.08" data-highlight-pin="${escapeXml(ref)}"/>`,
+        );
+      }
+    }
+  }
+
+  if (!copperSide && overlays.focusPin) {
+    for (const component of doc.components) {
+      for (const pin of component.pins) {
+        const ref = pinRefOf(component, pin);
+        if (ref !== overlays.focusPin) continue;
+        const c = holeCenter(board, pin.hole);
+        parts.push(
+          `<g data-highlight-pin-focus="${escapeXml(ref)}">` +
+            `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.57" fill="none" stroke="${PALETTE.focusHalo}" stroke-width="0.17"/>` +
+            `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.46" fill="${PALETTE.highlight}" fill-opacity="0.92" stroke="${PALETTE.focusStroke}" stroke-width="0.09"/>` +
+            `</g>`,
         );
       }
     }

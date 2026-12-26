@@ -28,7 +28,7 @@ Single static web app, no backend.
 | Wires | Straight jumpers only in v1, perpendicular to strips. Connect only at their two endpoint holes. |
 | Breaks | Cuts are centred at a hole (isolating it) or half a hole between holes (knife cut, splitting only that span). Visible cut gap in the copper. Selected breaks are dragged or arrow-nudged along their strip in whole-hole steps, with Shift+arrow moving by half a hole; a half step switches between at-hole and between-holes cuts. Multiple per strip. Drag-a-column cutter kept. |
 | Orientation | Toggling horizontal ↔ vertical rotates the whole design 90°. |
-| Views | Component-side, plus screen-only X-ray and mirrored copper-side (copper + breaks only) view modes. |
+| Views | Component-side, plus X-ray and mirrored copper-side (copper + breaks only) view modes; PNG export follows the active view mode. |
 | Saving | JSON save/load + browser autosave. PNG export at true scale. |
 | Tech | TypeScript + Vite + SVG rendering + plain TS with a small store + Vitest. |
 

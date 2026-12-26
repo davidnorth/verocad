@@ -30,6 +30,10 @@ export const PALETTE = {
   pinStroke: '#7a5800',
   /** Overlay / probe highlight colour. */
   highlight: '#0d9488',
+  /** Focused pin: white halo separating it from the board and net highlights. */
+  focusHalo: '#ffffff',
+  /** Focused pin: dark outline around the saturated highlight ring. */
+  focusStroke: '#083b38',
   /** Shorted copper overlay. */
   short: '#ff2b2b',
   /** Selection outline. */

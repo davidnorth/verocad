@@ -110,12 +110,41 @@ describe('true-scale PNG export helpers', () => {
     expect(svg).not.toContain('data-warning');
     expect(svg).not.toContain('data-wire-preview');
     expect(svg).not.toContain('data-break-preview');
-    // Export always uses opaque bodies, even when the screen is in X-ray view.
+    // Export defaults to the opaque component-side view when no view options are given.
     expect(svg).not.toContain('data-xray');
     expect(svg).not.toContain('fill-opacity="0.18"');
     for (const layer of ['board', 'strips', 'holes', 'breaks', 'wires', 'bodies', 'pins']) {
       expect(svg).toContain(`data-layer="${layer}"`);
     }
+  });
+
+  it('exports X-ray view with translucent component bodies when active', () => {
+    const doc = createDemoDocument();
+    const svg = buildExportSvg(doc, 300, { transparentBodies: true });
+    expect(svg).toContain('data-xray="true"');
+    expect(svg).toContain('fill-opacity="0.18"');
+    expect(svg).toContain('stroke-opacity="0.75"');
+    expect(svg).not.toContain('data-layer="overlays"');
+
+    const off = buildExportSvg(doc, 300, { transparentBodies: false });
+    expect(off).not.toContain('data-xray');
+  });
+
+  it('exports copper-side view mirrored with only board, strips, holes and breaks', () => {
+    const doc = createDemoDocument();
+    const svg = buildExportSvg(doc, 300, { copperSide: true });
+    for (const layer of ['board', 'strips', 'holes', 'breaks']) {
+      expect(svg).toContain(`data-layer="${layer}"`);
+    }
+    for (const layer of ['wires', 'bodies', 'pins', 'overlays']) {
+      expect(svg).not.toContain(`data-layer="${layer}"`);
+    }
+    // Copper side mirrors the board but keeps the same pixel dimensions.
+    const dims = exportDimensions(doc.board, 300);
+    expect(svg).toContain(`width="${dims.width}" height="${dims.height}"`);
+    const componentSide = buildExportSvg(doc, 300);
+    expect(svg).not.toBe(componentSide);
+    expect(svg).toContain('data-hole=');
   });
 
   it('centres the board with equal 0.5-hole margins on all sides', () => {

@@ -161,13 +161,11 @@ function shellMarkup(): string {
               </label>
               <button type="submit" class="btn btn-primary" id="apply-board-size">Apply</button>
             </form>
-            <p class="panel-hint">Ranges: 1–100 strips × 1–200 holes. Shrinking is refused if it would cut off placed content.</p>
           </section>
           <div class="sidebar-panels" id="layout-panel" aria-live="polite"></div>
         </aside>
         <main class="canvas-area" id="canvas-area">
           <svg id="board-svg" class="board-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Stripboard"></svg>
-          <div class="canvas-hint" aria-hidden="true">Scroll to zoom · Drag background to pan</div>
           <div class="status-message" id="status-message" role="status" aria-live="polite" hidden></div>
         </main>
         <aside class="sidebar sidebar-right" aria-label="Nets and warnings sidebar">
@@ -178,7 +176,7 @@ function shellMarkup(): string {
     <dialog id="export-dialog" class="export-dialog" aria-labelledby="export-dialog-title">
       <form id="export-form" class="export-form" novalidate>
         <h2 id="export-dialog-title" class="export-title">Export PNG</h2>
-        <p class="panel-copy">True-scale board image at a 2.54 mm hole pitch. The board exports in its current orientation on a white background, without UI highlights.</p>
+        <p class="panel-copy">True-scale board image at a 2.54 mm hole pitch. The board exports in its current orientation and view mode (X-ray and copper side included) on a white background, without UI highlights.</p>
         <div class="export-preset-row" role="group" aria-label="DPI presets">
           ${EXPORT_DPI_PRESETS.map((preset) => `<button type="button" class="btn btn-small" data-dpi-preset="${preset}" title="Set resolution to ${preset} DPI">${preset} DPI</button>`).join('')}
         </div>
@@ -473,8 +471,6 @@ export function createApp(
           ${toolButton(ui, 'break', 'Break (B)', 'Click a hole to toggle its break, or press and drag across holes to toggle every hole entered; Esc cancels (B)', 'b')}
         </div>
         ${toolDraftMarkup(ui)}
-        <p class="panel-hint">Pick a tool, then click holes on the board. The tool stays active until Esc or Select.</p>
-        <p class="panel-hint">Shortcuts: V Select · A Ad-hoc · W Wire · B Break · R Rotate · Arrows Nudge · Shift+Arrows Half-hole nudge for breaks · Delete · Esc Select.</p>
       </section>
     `;
   }
@@ -489,30 +485,25 @@ export function createApp(
             <span class="tool-draft-count">${pinLabel} clicked</span>
             <button type="button" class="btn btn-small btn-primary" data-action="finish-adhoc"${count === 0 ? ' disabled' : ''} title="Place the ad-hoc part (Enter)">Finish (Enter)</button>
           </div>
-          <p class="panel-hint">Click holes in pin order; the body auto-fits. Double-click or Enter finishes (at least 1 pin), Backspace removes the last pin, Esc cancels.</p>
         </div>
       `;
     }
     if (ui.tool === 'wire') {
       const start = ui.wireStart;
-      const status = start
-        ? `Start: strip ${start.strip}, position ${start.position} — click an end hole on another strip in the same position.`
-        : 'Click a starting hole, then an end hole on another strip in the same position (perpendicular to the strips).';
+      if (!start) return '';
       return `
-        <div class="tool-draft" data-wire-draft="${start ? 'started' : 'idle'}">
-          <p class="panel-hint">${escapeHtml(status)} Esc cancels.</p>
+        <div class="tool-draft" data-wire-draft="started">
+          <p class="tool-draft-status">Start: strip ${start.strip}, position ${start.position}</p>
         </div>
       `;
     }
     if (ui.tool === 'break') {
       const painted = ui.breakDrag ? ui.breakDrag.length : null;
-      const status =
-        painted === null
-          ? 'Click a hole to toggle its break (cut an uncut hole or remove an existing break), or press and drag across holes to toggle every hole you pass. Select a break to drag or nudge it along its strip; Shift+arrow moves half a hole between holes.'
-          : `${painted} hole${painted === 1 ? '' : 's'} toggled — release to commit the changes as one edit.`;
+      if (painted === null) return '';
+      const status = `${painted} hole${painted === 1 ? '' : 's'} toggled`;
       return `
-        <div class="tool-draft" data-break-draft="${painted === null ? 'idle' : 'dragging'}">
-          <p class="panel-hint">${escapeHtml(status)} Existing breaks are removed; uncut holes are cut. Esc cancels the gesture and returns to Select.</p>
+        <div class="tool-draft" data-break-draft="dragging">
+          <p class="tool-draft-status">${escapeHtml(status)}</p>
         </div>
       `;
     }
@@ -534,7 +525,6 @@ export function createApp(
             <div class="selection-actions">
               <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete wire (Delete)">Delete</button>
             </div>
-            <p class="panel-hint">A wire connects only its two endpoint holes; strips it crosses in between are not connected. Delete removes it; Esc returns to Select.</p>
           </section>
         `;
       }
@@ -557,7 +547,6 @@ export function createApp(
             <div class="selection-actions">
               <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete break (Delete)">Delete</button>
             </div>
-            <p class="panel-hint">Drag a break along its strip, or use arrow keys to nudge it by one hole; Shift+arrow moves it half a hole (cutting between holes). Delete removes it; Esc returns to Select.</p>
           </section>
         `;
       }
@@ -570,8 +559,7 @@ export function createApp(
       return `
         <section class="panel">
           <h2 class="panel-title">Selection</h2>
-          <p class="panel-copy">Click a component, wire or break on the board or in the list to select it.</p>
-          <p class="panel-hint">Drag a component to move it in whole-hole steps, or nudge the selection with the arrow keys; R rotates, Delete deletes. Esc cancels or returns to Select.</p>
+          <p class="panel-copy">Nothing selected.</p>
         </section>
       `;
     }
@@ -588,7 +576,6 @@ export function createApp(
           <button type="button" class="btn btn-small" data-action="rotate" title="Rotate 90° clockwise about pin 1 (R)">Rotate (R)</button>
           <button type="button" class="btn btn-small btn-danger" data-action="delete" title="Delete component and remove its pins from nets (Delete)">Delete</button>
         </div>
-        <p class="panel-hint">Drag on the board or use the arrow keys to move in whole-hole steps. R rotates about pin 1; Esc cancels a drag or returns to Select.</p>
       </section>
     `;
   }
@@ -683,7 +670,7 @@ export function createApp(
       .join('');
     const body =
       doc.components.length === 0
-        ? `<p class="panel-copy">No components yet. Pick a template above and click a hole on the board.</p>`
+        ? `<p class="panel-copy">No components yet.</p>`
         : `<ul class="component-list">${items}</ul>`;
     return `
       <section class="panel">
@@ -716,7 +703,7 @@ export function createApp(
     const count = check.warnings.length;
     const body =
       count === 0
-        ? `<p class="panel-copy">No warnings. Cut-hole pins/wire ends and unassigned pins on defined-net copper will appear here.</p>`
+        ? `<p class="panel-copy">No warnings.</p>`
         : `<div class="warning-list">${check.warnings
             .map((warning) => warningRowMarkup(warning, netNames))
             .join('')}</div>`;
@@ -726,7 +713,6 @@ export function createApp(
           <h2 class="panel-title">Warnings <span class="panel-count" data-warning-count="${count}">${count}</span></h2>
         </div>
         ${body}
-        <p class="panel-hint">Hover or click a warning to highlight the offending pin, wire or hole on the board.</p>
       </section>
     `;
   }
@@ -742,7 +728,6 @@ export function createApp(
   function netGuidanceMarkup(
     doc: VerocadDocument,
     activeNetId: string | null,
-    assigning: boolean,
   ): { html: string; hasActive: boolean } {
     const activeNet = activeNetId
       ? doc.nets.find((net) => net.id === activeNetId) ?? null
@@ -750,21 +735,10 @@ export function createApp(
     if (activeNet) {
       return {
         hasActive: true,
-        html: assigning
-          ? `Active net: <strong>${escapeHtml(activeNet.name)}</strong>. Click a pin on the board to add or remove it. Clicking a pin on another net asks before moving it.`
-          : `Active net: <strong>${escapeHtml(activeNet.name)}</strong>. Click <strong>Assign pins</strong>, then click pins on the board to add or remove them.`,
+        html: `Active net: <strong>${escapeHtml(activeNet.name)}</strong>`,
       };
     }
-    if (doc.nets.length === 0) {
-      return {
-        hasActive: false,
-        html: 'Create a net to start assigning pins.',
-      };
-    }
-    return {
-      hasActive: false,
-      html: 'Select a net above to start assigning pins by clicking them on the board.',
-    };
+    return { hasActive: false, html: '' };
   }
 
   function netsPanelMarkup(state: AppState, check: CheckResult): string {
@@ -775,7 +749,7 @@ export function createApp(
         ? ui.activeNetId
         : null;
     const assigning = ui.tool === 'assign';
-    const guidance = netGuidanceMarkup(doc, activeNetId, assigning);
+    const guidance = netGuidanceMarkup(doc, activeNetId);
     const items = doc.nets
       .map((net) => {
         const active = net.id === ui.activeNetId;
@@ -824,7 +798,7 @@ export function createApp(
       .join('');
     const listMarkup =
       doc.nets.length === 0
-        ? `<p class="panel-copy">No nets yet. Click <strong>New net</strong> to define your first expected connection, then click pins on the board to assign them.</p>`
+        ? `<p class="panel-copy">No nets yet.</p>`
         : `<ul class="net-list">${items}</ul>`;
     return `
       <section class="panel nets-panel">
@@ -832,12 +806,11 @@ export function createApp(
           <h2 class="panel-title">Nets <span class="panel-count">${doc.nets.length}</span></h2>
           <button type="button" class="btn btn-small btn-primary" data-action="new-net" title="Create a new net and make it active">New net</button>
         </div>
-        <p class="net-guidance${guidance.hasActive ? ' is-active-net' : ''}" data-net-guidance="true">${guidance.html}</p>
+        <p class="net-guidance${guidance.hasActive ? ' is-active-net' : ''}" data-net-guidance="true"${guidance.html ? '' : ' hidden'}>${guidance.html}</p>
         <div class="net-assign-row">
           <button type="button" class="btn btn-small net-assign-btn${assigning ? ' is-active' : ''}" data-action="toggle-assign" aria-pressed="${assigning ? 'true' : 'false'}" title="${assigning ? 'Stop assigning pins and return to Select' : 'Click pins on the board to add them to the active net'}"${activeNetId === null ? ' disabled' : ''}>${assigning ? 'Done assigning' : 'Assign pins'}</button>
         </div>
         ${listMarkup}
-        <p class="panel-hint">Net statuses update live while you edit the layout. Hover a pin in this list or on the board to probe it.</p>
       </section>
       ${warningsPanelMarkup(doc, check)}
     `;
@@ -865,8 +838,9 @@ export function createApp(
     }
     const guidance = netsSidebar.querySelector<HTMLElement>('[data-net-guidance]');
     if (guidance) {
-      const content = netGuidanceMarkup(doc, activeId, assigning);
+      const content = netGuidanceMarkup(doc, activeId);
       guidance.innerHTML = content.html;
+      guidance.hidden = !content.html;
       guidance.classList.toggle('is-active-net', content.hasActive);
     }
     const assignButton = netsSidebar.querySelector<HTMLButtonElement>(
@@ -997,8 +971,12 @@ export function createApp(
 
     const shorts = shortHighlights(check);
     const warningData = warningOverlayData(check);
+    const focusPin = ui.hoverPinRef;
     const hasHighlights =
-      highlightHoles.size > 0 || highlightPins.size > 0 || highlightWires.size > 0;
+      highlightHoles.size > 0 ||
+      highlightPins.size > 0 ||
+      highlightWires.size > 0 ||
+      focusPin !== null;
     const hasShorts = shorts.holes.size > 0 || shorts.wires.size > 0;
     const hasWarnings =
       warningData.pins.size > 0 || warningData.wireEndpoints.length > 0;
@@ -1023,6 +1001,7 @@ export function createApp(
       highlightHoles: highlightHoles.size > 0 ? highlightHoles : undefined,
       highlightPins: highlightPins.size > 0 ? highlightPins : undefined,
       highlightWires: highlightWires.size > 0 ? highlightWires : undefined,
+      focusPin: focusPin ?? undefined,
       shortHoles: shorts.holes.size > 0 ? shorts.holes : undefined,
       shortWires: shorts.wires.size > 0 ? shorts.wires : undefined,
       warningPins: warningData.pins.size > 0 ? warningData.pins : undefined,
@@ -1796,7 +1775,7 @@ export function createApp(
       const hasActive =
         ui.activeNetId !== null && doc.nets.some((net) => net.id === ui.activeNetId);
       if (!hasActive) {
-        store.updateUI({ message: 'Select a net first, then click Assign pins.' });
+        store.updateUI({ message: 'No net selected.' });
         return;
       }
       activateTool('assign');
@@ -2092,14 +2071,17 @@ export function createApp(
     }
     const dims = updateExportPreview();
     if (!dims) return;
-    const { doc } = store.getState();
+    const { doc, ui } = store.getState();
     exportBusy = true;
     exportConfirmButton.disabled = true;
     exportCancelButton.disabled = true;
     setExportStatus('Rendering PNG…');
     void (async () => {
       try {
-        const { blob } = await renderPng(doc, validation.dpi);
+        const { blob } = await renderPng(doc, validation.dpi, {
+          transparentBodies: ui.bodiesTransparent,
+          copperSide: ui.copperSide,
+        });
         downloadBlob(EXPORT_FILENAME, blob);
         lastExportDpi = validation.dpi;
         exportBusy = false;
@@ -2204,6 +2186,16 @@ export function createApp(
   let breakGesture: BreakGesture | null = null;
   /** Last ad-hoc click, for detecting a double-click finish without duplicating a pin. */
   let lastAdhocClick: { time: number; x: number; y: number } | null = null;
+  /**
+   * Last pin pressed in Select mode. Pointer capture retargets the following
+   * dblclick to the SVG, so the pin identity is remembered from pointerdown.
+   */
+  let lastPinPress: {
+    componentId: string;
+    pinName: string;
+    pinRef: string;
+    time: number;
+  } | null = null;
 
   function eventToLogical(event: { clientX: number; clientY: number }): Point {
     const rect = svg.getBoundingClientRect();
@@ -2518,6 +2510,7 @@ export function createApp(
         return;
       }
 
+      lastPinPress = null;
       const target = event.target as Element | null;
       const componentEl = target?.closest?.('[data-component-id]') ?? null;
       if (componentEl && svg.contains(componentEl)) {
@@ -2526,6 +2519,23 @@ export function createApp(
           ? doc.components.find((item) => item.id === componentId)
           : undefined;
         if (component) {
+          const pressedPin = target?.closest?.('[data-pin-ref]') ?? null;
+          if (pressedPin && svg.contains(pressedPin)) {
+            const pinRef = pressedPin.getAttribute('data-pin-ref');
+            const pinName = pressedPin.getAttribute('data-pin-name');
+            if (pinRef && pinName !== null) {
+              lastPinPress = {
+                componentId: component.id,
+                pinName,
+                pinRef,
+                time: performance.now(),
+              };
+            } else {
+              lastPinPress = null;
+            }
+          } else {
+            lastPinPress = null;
+          }
           event.preventDefault();
           store.updateUI({
             selection: { kind: 'component', id: component.id },
@@ -2593,10 +2603,65 @@ export function createApp(
   });
 
   svg.addEventListener('dblclick', (event) => {
-    const { ui } = store.getState();
-    if (ui.tool !== 'adhoc') return;
+    const { doc, ui } = store.getState();
+    if (ui.tool === 'adhoc') {
+      event.preventDefault();
+      if (ui.adhocDraft.length > 0) finishAdhocPart();
+      return;
+    }
+    if (ui.tool !== 'select') return;
+
+    // Double-clicking a board pin in Select prompts to rename that pin.
+    // Pointer capture on the component drag retargets dblclick to the SVG, so
+    // fall back to the pin recorded by the immediately preceding pointerdown.
+    let componentId: string | null = null;
+    let pinName: string | null = null;
+    let pinRef: string | null = null;
+    const pinEl =
+      event.target instanceof Element ? event.target.closest('[data-pin-ref]') : null;
+    if (pinEl && svg.contains(pinEl)) {
+      componentId = pinEl.getAttribute('data-component-id');
+      pinName = pinEl.getAttribute('data-pin-name');
+      pinRef = pinEl.getAttribute('data-pin-ref');
+    } else if (lastPinPress && performance.now() - lastPinPress.time <= 800) {
+      componentId = lastPinPress.componentId;
+      pinName = lastPinPress.pinName;
+      pinRef = lastPinPress.pinRef;
+    }
+    lastPinPress = null;
+
+    const component = componentId
+      ? doc.components.find((item) => item.id === componentId)
+      : undefined;
+    const pinIndex =
+      component && pinName !== null
+        ? component.pins.findIndex((pin) => pin.name === pinName)
+        : -1;
+    if (!component || pinIndex < 0 || !pinRef) return;
+
     event.preventDefault();
-    if (ui.adhocDraft.length > 0) finishAdhocPart();
+    const nextName = window.prompt(`Rename pin ${pinRef}:`, component.pins[pinIndex].name);
+    if (nextName === null) return;
+    const result = renamePin(doc, component.id, pinIndex, nextName);
+    if (!result.ok) {
+      store.updateUI({ message: result.error });
+      return;
+    }
+    if (result.doc !== doc) {
+      store.setDocument(result.doc);
+      store.updateUI({
+        selection: { kind: 'component', id: component.id },
+        hoverPinRef: null,
+        hoverWarningKey: null,
+        pinnedWarningKey: null,
+        message: null,
+      });
+    } else {
+      store.updateUI({
+        selection: { kind: 'component', id: component.id },
+        message: null,
+      });
+    }
   });
 
   svg.addEventListener('pointermove', (event) => {

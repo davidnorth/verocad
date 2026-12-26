@@ -46,7 +46,8 @@ shows the Nets and Warnings panels, with status badges updating live as you edit
    along its strip or nudged with the arrow keys by one hole; **Shift+arrow** moves it half
    a hole, turning an at-hole cut into a between-holes (knife) cut and back. Off-board
    moves/rotations, and break moves onto another break, are refused with a message.
-   The Selection panel mirrors these actions.
+   The Selection panel mirrors these actions. Double-click a pin on the board to rename
+   it.
 4. **Components list** — select a row to rename its reference, rename pins, set a body
    colour override (or reset it), or delete the part. Renaming rewrites defined-net pin
    references atomically; deleting removes its pins from nets.
@@ -94,14 +95,14 @@ The board zooms to fit on open, on window resize and via **Fit**. Scroll/wheel z
 around the pointer (clamped); drag the background (or middle-button drag) to pan.
 
 Click **X-ray** (or press **X**) to toggle transparent component bodies, so wires,
-strips and holes underneath parts on header pins remain visible. X-ray is a screen-only
-view aid: saved files and PNG export keep opaque bodies.
+strips and holes underneath parts on header pins remain visible. Saved files keep opaque
+bodies, but PNG export follows the active X-ray setting.
 
 Click **Copper side** (or press **C**) to flip the board over and view it from the copper
 side: the board is mirrored horizontally and only the copper strips, drilled holes and
 breaks are shown (components, wires and pins are hidden). Editing still works through the
-mirrored view, so breaks can be toggled directly from this side. Like X-ray, copper side
-is a screen-only view aid: saved files and PNG export keep the component-side view.
+mirrored view, so breaks can be toggled directly from this side. Saved files keep the
+component-side data, but PNG export follows the active copper-side view.
 
 ### Save, load and autosave
 
@@ -119,8 +120,9 @@ Click **Export PNG**, choose a resolution (72–1200 DPI; presets 150/300/600, d
 and export. At 2.54 mm hole pitch, `pxPerHole = DPI / 10` (300 DPI → 30 px per hole).
 The canvas is `(boardWidthInHoles + 1) × pxPerHole` by `(boardHeightInHoles + 1) ×
 pxPerHole`, with a 0.5-hole margin on each side, opaque white background, current
-orientation and document content only (no selection, hover or warning overlays). Print at
-100% scale to line up with a physical board.
+orientation, active X-ray / copper-side view mode and document content only (no
+selection, hover or warning overlays). Print at 100% scale to line up with a physical
+board.
 
 ## File map
 

@@ -249,6 +249,7 @@ describe('SVG board renderer', () => {
       {
         highlightHoles: new Set(['0,1']),
         highlightPins: new Set(['R1.1']),
+        focusPin: 'R1.1',
         highlightWires: new Set(['w1']),
         shortWires: new Set(['w1']),
         warningPins: new Set(['R1.1']),
@@ -263,6 +264,7 @@ describe('SVG board renderer', () => {
     expect(overlays).toContain('data-highlight-hole="0,1"');
     expect(overlays).toContain('data-break-preview-layer="true"');
     expect(overlays).not.toContain('data-highlight-pin');
+    expect(overlays).not.toContain('data-highlight-pin-focus');
     expect(overlays).not.toContain('data-highlight-wire');
     expect(overlays).not.toContain('data-short-wire');
     expect(overlays).not.toContain('data-warning-pin');
@@ -422,6 +424,28 @@ describe('SVG board renderer', () => {
     expect(wireSelected).toContain('data-selected-wire="w1"');
     const cutSelected = renderBoardContent(doc, { selected: { kind: 'cut', id: 'k1' } });
     expect(cutSelected).toContain('data-selected-cut="k1"');
+  });
+
+  it('renders a distinct focus marker for the hovered pin over net highlights', () => {
+    const doc = makeDoc({ components: [component] });
+    const content = renderBoardContent(doc, {
+      highlightPins: new Set(['R1.1', 'R1.2']),
+      focusPin: 'R1.1',
+    });
+    const overlays = content.slice(content.indexOf('data-layer="overlays"'));
+    expect(overlays).toContain('data-highlight-pin="R1.1"');
+    expect(overlays).toContain('data-highlight-pin="R1.2"');
+    expect(overlays).toContain('data-highlight-pin-focus="R1.1"');
+    expect(overlays).not.toContain('data-highlight-pin-focus="R1.2"');
+    expect(overlays).toContain(`stroke="${PALETTE.focusHalo}"`);
+    expect(overlays).toContain(`stroke="${PALETTE.focusStroke}"`);
+    expect(overlays.indexOf('data-highlight-pin-focus')).toBeGreaterThan(
+      overlays.indexOf('data-highlight-pin="R1.2"'),
+    );
+
+    // A focused pin is still drawn when no probed net is supplied.
+    const focusOnly = renderBoardContent(doc, { focusPin: 'R1.1' });
+    expect(focusOnly).toContain('data-highlight-pin-focus="R1.1"');
   });
 
   it('renders warning styling for pins and cut-hole wire endpoints', () => {
