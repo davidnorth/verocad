@@ -42,6 +42,8 @@ export const PALETTE = {
   ghost: '#64748b',
   /** Warning accent. */
   warning: '#f59e0b',
+  /** Hovered/pinned warning target highlight. */
+  warningFocus: '#ff2b2b',
 } as const;
 
 export type Palette = typeof PALETTE;

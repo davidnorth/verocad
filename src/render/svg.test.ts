@@ -466,6 +466,52 @@ describe('SVG board renderer', () => {
     expect(overlays).toContain(`stroke="${PALETTE.warning}"`);
   });
 
+  it('highlights the warning target in red when its warning is hovered or pinned', () => {
+    const doc = makeDoc({
+      board: { strips: 3, holesPerStrip: 4, orientation: 'horizontal' },
+      components: [component],
+      wires: [{ id: 'w1', a: { strip: 1, position: 1 }, b: { strip: 2, position: 3 } }],
+    });
+    const content = renderBoardContent(doc, {
+      warningPins: new Set(['R1.2']),
+      warningFocus: {
+        pins: new Set(['R1.2']),
+        holes: new Set(['0,2', '2,3']),
+        wires: new Set(['w1']),
+      },
+    });
+    const overlays = content.slice(content.indexOf('data-layer="overlays"'));
+    expect(overlays).toContain('data-warning-focus-pin="R1.2"');
+    expect(overlays).not.toContain('data-warning-focus-pin="R1.1"');
+    expect(overlays).toContain('data-warning-focus-hole="0,2"');
+    expect(overlays).toContain('data-warning-focus-hole="2,3"');
+    expect(overlays).toContain('data-warning-focus-wire="w1"');
+    expect(overlays).toContain(`stroke="${PALETTE.warningFocus}"`);
+    expect(overlays).toContain(`fill="${PALETTE.warningFocus}"`);
+    // Focused target is drawn over the persistent amber warning styling.
+    expect(overlays.indexOf('data-warning-focus-pin')).toBeGreaterThan(
+      overlays.indexOf('data-warning-pin="R1.2"'),
+    );
+
+    // In copper-side view the red hole highlight still shows, while pins and
+    // wires stay hidden with the component side.
+    const copperSide = renderBoardContent(
+      doc,
+      {
+        warningFocus: {
+          pins: new Set(['R1.2']),
+          holes: new Set(['0,2']),
+          wires: new Set(['w1']),
+        },
+      },
+      { copperSide: true },
+    );
+    const copperOverlays = copperSide.slice(copperSide.indexOf('data-layer="overlays"'));
+    expect(copperOverlays).toContain('data-warning-focus-hole="0,2"');
+    expect(copperOverlays).not.toContain('data-warning-focus-pin');
+    expect(copperOverlays).not.toContain('data-warning-focus-wire');
+  });
+
   it('renders live break previews in the overlays layer without changing base cuts', () => {
     const doc = makeDoc();
     expect(renderBoardContent(doc, { breakPreview: [] })).not.toContain(

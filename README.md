@@ -76,7 +76,8 @@ The Nets panel stays visible on the right while you edit the layout.
   or **empty**. Statuses refresh live as you move parts, add wires or toggle breaks.
 - Warnings appear per net and in the global Warnings panel: pin on a cut hole, wire
   endpoint on a cut hole, and unassigned pin touching a defined net's copper. Hover or
-  click a warning to highlight the offending object. Shorted copper is drawn red.
+  click a warning to highlight the offending pin, wire or hole in red. Shorted copper
+  is drawn red.
 - Hovering any pin acts as a continuity probe, highlighting the whole physical net across
   strips and wires and stopping at cuts. A pin on a cut hole shows warning styling only.
 

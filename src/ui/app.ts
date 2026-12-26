@@ -967,7 +967,16 @@ export function createApp(
       for (const wire of sets.wires) highlightWires.add(wire);
     };
     addHighlights(probeHighlights(check, ui.hoverPinRef));
-    addHighlights(warningHighlights(check, ui.hoverWarningKey ?? ui.pinnedWarningKey));
+
+    const warningFocus = warningHighlights(
+      check,
+      ui.hoverWarningKey ?? ui.pinnedWarningKey,
+    );
+    const hasWarningFocus =
+      warningFocus !== null &&
+      (warningFocus.holes.size > 0 ||
+        warningFocus.pins.size > 0 ||
+        warningFocus.wires.size > 0);
 
     const shorts = shortHighlights(check);
     const warningData = warningOverlayData(check);
@@ -988,7 +997,8 @@ export function createApp(
       !(breakRemovePreview && breakRemovePreview.length > 0) &&
       !hasHighlights &&
       !hasShorts &&
-      !hasWarnings
+      !hasWarnings &&
+      !hasWarningFocus
     ) {
       return undefined;
     }
@@ -1007,6 +1017,7 @@ export function createApp(
       warningPins: warningData.pins.size > 0 ? warningData.pins : undefined,
       warningWireEndpoints:
         warningData.wireEndpoints.length > 0 ? warningData.wireEndpoints : undefined,
+      warningFocus: hasWarningFocus ? warningFocus : undefined,
     };
   }
 

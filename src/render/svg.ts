@@ -86,6 +86,16 @@ export interface OverlayState {
     endpoint: 'a' | 'b';
     hole: HoleRef;
   }[];
+  /**
+   * Offending pins, wires and holes of the warning row currently hovered or
+   * pinned in a sidebar list. Drawn in red so the warning target stands out
+   * from ordinary teal probe highlights.
+   */
+  warningFocus?: {
+    holes: ReadonlySet<string>;
+    pins: ReadonlySet<string>;
+    wires: ReadonlySet<string>;
+  } | null;
   /** Current selection outline. */
   selected?: SelectionRef | null;
   /** Ghost preview for a placement tool or a component drag. */
@@ -358,6 +368,47 @@ function renderOverlays(
       parts.push(
         `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.32" fill="${PALETTE.warning}" fill-opacity="0.2" stroke="${PALETTE.warning}" stroke-width="0.09" stroke-dasharray="0.16 0.1" data-warning-wire-endpoint="${escapeXml(endpoint.wireId)}:${endpoint.endpoint}"/>`,
       );
+    }
+  }
+
+  if (overlays.warningFocus) {
+    const focus = overlays.warningFocus;
+    if (!copperSide && focus.wires.size > 0) {
+      for (const wire of doc.wires) {
+        if (!focus.wires.has(wire.id)) continue;
+        const a = holeCenter(board, wire.a);
+        const b = holeCenter(board, wire.b);
+        parts.push(
+          `<line x1="${num(a.x)}" y1="${num(a.y)}" x2="${num(b.x)}" y2="${num(b.y)}" stroke="${PALETTE.warningFocus}" stroke-width="0.3" stroke-linecap="round" stroke-opacity="0.7" data-warning-focus-wire="${escapeXml(wire.id)}"/>`,
+        );
+      }
+    }
+    if (focus.holes.size > 0) {
+      for (let strip = 0; strip < board.strips; strip++) {
+        for (let position = 0; position < board.holesPerStrip; position++) {
+          const hole = { strip, position };
+          if (!focus.holes.has(holeKey(hole))) continue;
+          const c = holeCenter(board, hole);
+          parts.push(
+            `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.5" fill="${PALETTE.warningFocus}" fill-opacity="0.28" stroke="${PALETTE.warningFocus}" stroke-width="0.1" data-warning-focus-hole="${holeKey(hole)}"/>`,
+          );
+        }
+      }
+    }
+    if (!copperSide && focus.pins.size > 0) {
+      for (const component of doc.components) {
+        for (const pin of component.pins) {
+          const ref = pinRefOf(component, pin);
+          if (!focus.pins.has(ref)) continue;
+          const c = holeCenter(board, pin.hole);
+          parts.push(
+            `<g data-warning-focus-pin="${escapeXml(ref)}">` +
+              `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.57" fill="none" stroke="${PALETTE.focusHalo}" stroke-width="0.14"/>` +
+              `<circle cx="${num(c.x)}" cy="${num(c.y)}" r="0.47" fill="${PALETTE.warningFocus}" fill-opacity="0.32" stroke="${PALETTE.warningFocus}" stroke-width="0.13"/>` +
+              `</g>`,
+          );
+        }
+      }
     }
   }
 
